@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>公務車預約平台</title>
+  <meta name="theme-color" content="#1f5fd1">
+  <!-- 「加到主畫面」：Android 讀 manifest，iOS 讀 apple-* meta -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="公務車預約">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="appTitle">公務車預約平台</h1>
+    <div id="userBox" class="userbox" hidden>
+      <span id="userName"></span>
+      <button id="btnLogout" class="btn-link" type="button">登出</button>
+    </div>
+  </header>
+
+  <main id="main">
+    <!-- ========== 登入 ========== -->
+    <section id="view-login" class="view" hidden>
+      <div class="card narrow">
+        <h2>志工登入</h2>
+        <p id="lineBindHint" class="bind-hint" hidden>
+          第一次在 LINE 使用：請輸入志工代碼與電話末四碼完成綁定，之後從 LINE 開啟就會自動登入。
+        </p>
+        <form id="formLogin" autocomplete="on">
+          <label>志工代碼
+            <input name="code" required autocomplete="username" autocapitalize="characters" placeholder="例：V001">
+          </label>
+          <label>電話末四碼
+            <input name="phone4" required inputmode="numeric" pattern="\d{4}" maxlength="4"
+                   autocomplete="current-password" placeholder="0000">
+          </label>
+          <button id="btnLogin" class="btn primary block" type="submit">登入</button>
+        </form>
+        <p class="hint">忘記志工代碼請洽管理者。</p>
+      </div>
+    </section>
+
+    <!-- ========== 預約用車 ========== -->
+    <section id="view-book" class="view" hidden>
+      <div class="card">
+        <h2>預約用車</h2>
+        <form id="formSearch">
+          <div class="grid2">
+            <label>起始時間
+              <input type="datetime-local" name="start" required step="900">
+            </label>
+            <label>結束時間
+              <input type="datetime-local" name="end" required step="900">
+            </label>
+          </div>
+          <p class="hint" id="ruleHint"></p>
+          <button class="btn primary block" type="submit">查詢可用車輛</button>
+        </form>
+      </div>
+      <div id="vehicleList" class="list"></div>
+    </section>
+
+    <!-- ========== 我的預約 ========== -->
+    <section id="view-mine" class="view" hidden>
+      <div class="section-head">
+        <h2>我的預約</h2>
+        <button class="btn small" type="button" data-refresh="mine">重新整理</button>
+      </div>
+      <div id="myList" class="list"></div>
+    </section>
+
+    <!-- ========== 管理頁 ========== -->
+    <section id="view-admin" class="view" hidden>
+      <div class="section-head">
+        <h2>管理頁</h2>
+        <button class="btn small" type="button" data-refresh="admin">重新整理</button>
+      </div>
+      <h3>待核准</h3>
+      <div id="adminPending" class="list"></div>
+      <h3>使用中</h3>
+      <div id="adminInUse" class="list"></div>
+      <h3>近期預約</h3>
+      <div id="adminRecent" class="list"></div>
+      <h3>車輛狀態</h3>
+      <div id="adminVehicles" class="list"></div>
+      <p class="hint">志工名冊、預約規則、行車紀錄報表請直接開啟 Google 試算表維護與匯出。</p>
+    </section>
+  </main>
+
+  <!-- 底部分頁列 -->
+  <nav id="tabbar" class="tabbar" hidden>
+    <button type="button" data-tab="book" class="active">預約用車</button>
+    <button type="button" data-tab="mine">我的預約</button>
+    <button type="button" data-tab="admin" id="tabAdmin" hidden>管理頁</button>
+  </nav>
+
+  <!-- 通用對話框 -->
+  <dialog id="dialog">
+    <form id="dialogForm" method="dialog">
+      <h3 id="dialogTitle"></h3>
+      <div id="dialogBody"></div>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="dialogCancel">取消</button>
+        <button type="submit" class="btn primary" id="dialogOk">確定</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" hidden></div>
+  <div id="loading" class="loading" hidden><div class="spinner"></div></div>
+
+  <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
