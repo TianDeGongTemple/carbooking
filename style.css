@@ -273,3 +273,44 @@ dialog h3 { margin: 0 0 12px; color: var(--text); font-size: 18px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 [hidden] { display: none !important; }
+
+/* ---------- 取車／還車（第三階段 3-2） ---------- */
+.trip-head h2 { margin: 0 0 4px; }
+#view-trip h3 { margin: 0 0 10px; font-size: 16px; }
+.trip-result { padding: 10px 12px; border-radius: 10px; font-size: 15px; font-weight: 600; margin-bottom: 10px; }
+.trip-result.ok { background: var(--ok-weak); color: var(--ok); }
+.trip-result.bad { background: var(--danger-weak); color: var(--danger); }
+.trip-result.info { background: var(--primary-weak); color: var(--primary); }
+.photo-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 560px) { .photo-grid { grid-template-columns: 1fr 1fr; } }
+.photo-slot { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.photo-slot.done { border-color: var(--ok); background: var(--ok-weak); }
+.ps-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ps-status { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.ps-status.ok { color: var(--ok); font-weight: 700; }
+.ps-status.bad { color: var(--danger); font-weight: 700; }
+.ps-status.busy { color: var(--primary); }
+.ps-hint { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+.ps-thumb { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; margin-bottom: 8px; }
+.ps-msg { font-size: 13px; color: var(--danger); margin-bottom: 6px; }
+.photo-slot.done .ps-msg { color: var(--ok); }
+.ps-actions { display: flex; gap: 8px; }
+label.ps-shoot { display: inline-flex; align-items: center; margin: 0; }
+label.ps-shoot:not(.primary) { color: var(--text); }
+label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 15px; }
+label.check input { width: 22px; min-height: 22px; height: 22px; margin: 0; flex: none; }
+.trip-back { margin-top: 10px; }
+#tripMissing { color: var(--warn); }
+/* 大字確認畫面：給櫃台人員看 */
+.trip-confirm { text-align: center; padding: 24px 16px; border: 3px solid var(--ok); }
+.trip-confirm.return { border-color: var(--primary); }
+.tc-check { width: 96px; height: 96px; margin: 0 auto 8px; border-radius: 50%; background: var(--ok);
+  color: #fff; font-size: 60px; line-height: 96px; font-weight: 700; }
+.trip-confirm.return .tc-check { background: var(--primary); }
+.tc-title { font-size: 28px; font-weight: 800; color: var(--ok); }
+.trip-confirm.return .tc-title { color: var(--primary); }
+.tc-plate { font-size: 44px; font-weight: 800; letter-spacing: 2px; margin: 10px 0; }
+.tc-row { font-size: 20px; margin: 4px 0; }
+.tc-clock { margin-top: 14px; font-size: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.tc-clock span { font-size: 22px; color: var(--text); font-weight: 700; }
+.tc-hint { margin: 14px 0 0; font-size: 15px; color: var(--muted); }

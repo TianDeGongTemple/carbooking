@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
 
 </head>
 <body>
@@ -130,6 +130,11 @@
       <p class="hint">志工名冊、預約規則、行車紀錄報表請直接開啟 Google 試算表維護與匯出。</p>
     </section>
 
+    <!-- ========== 取車／還車（第三階段 3-2，從「我的預約」進入） ========== -->
+    <section id="view-trip" class="view" hidden>
+      <div id="tripBody"></div>
+    </section>
+
     <!-- 頁尾：聯絡窗口（後端「設定」工作表「聯絡窗口」，公開資訊）＋前端版本號（回報問題時對照用） -->
     <footer class="app-footer">
       <button id="btnFeedback" class="btn small feedback-btn" type="button" hidden>💬 意見回饋</button>
@@ -164,7 +169,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=9"></script>
-  <script src="app.js?v=9"></script>
+  <script src="config.js?v=10"></script>
+  <script src="app.js?v=10"></script>
 </body>
 </html>

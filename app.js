@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.1.9';
+  var APP_VERSION = '3.2.10';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -129,17 +129,22 @@
     'setVehicleStatus', 'lineBind'];
   var API_TIMEOUT_MS = 20000;
 
-  function api(action, params) {
+  /**
+   * @param {Object} [opts] { timeout: 毫秒（預設 20 秒）, silent: true＝不顯示全畫面轉圈（照片背景上傳用） }
+   */
+  function api(action, params, opts) {
+    opts = opts || {};
     if (!CFG.API_URL) {
       return Promise.reject(new Error('尚未設定 API_URL，請編輯 config.js'));
     }
     var body = Object.assign({ action: action, token: state.token }, params || {});
-    setLoading(true);
+    var silent = !!opts.silent;
+    if (!silent) setLoading(true);
 
     // 逾時：Apps Script 偶爾在「取回結果」那一段卡住，避免畫面一直轉圈
     // 注意：逾時時後端可能已經執行完畢（例如預約已寫入），所以提示使用者先確認再重試
     var ctrl = window.AbortController ? new AbortController() : null;
-    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, API_TIMEOUT_MS) : null;
+    var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, opts.timeout || API_TIMEOUT_MS) : null;
 
     return fetch(CFG.API_URL, {
       method: 'POST',
@@ -172,7 +177,7 @@
         if (err.code === 'UNAUTHORIZED' && LOGIN_ACTIONS.indexOf(action) < 0) logout(true);
         throw err;
       })
-      .finally(function () { clearTimeout(timer); setLoading(false); });
+      .finally(function () { clearTimeout(timer); if (!silent) setLoading(false); });
   }
 
   function handleError(err) {
@@ -248,6 +253,7 @@
   function clearUserData() {
     // 對話框開著的話，用「取消」關閉，讓對話框的 Promise 正常結束，不會殘留事件
     if ($('#dialog').open) $('#dialogCancel').click();
+    leaveTrip(); // 第三階段 3-2：取還車頁面（含照片縮圖）
 
     resetSearchForm();
 
@@ -376,7 +382,7 @@
    * ============================================================ */
 
   function showView(name) {
-    ['login', 'book', 'calendar', 'mine', 'admin'].forEach(function (v) {
+    ['login', 'book', 'calendar', 'mine', 'admin', 'trip'].forEach(function (v) {
       $('#view-' + v).hidden = v !== name;
     });
   }
@@ -425,6 +431,7 @@
   }
 
   function switchTab(tab) {
+    leaveTrip();
     state.tab = tab;
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-tab') === tab);
@@ -882,13 +889,13 @@
     if (isBooked(b.status)) {
       var from = pickupFrom(b);
       if (Date.now() >= from.getTime()) {
-        a.push('<button class="btn ok small" data-act="pickup">取車登記</button>');
+        a.push('<button class="btn ok small" data-act="pickup">取車</button>');
       } else {
         // 還沒到可取車時間：不顯示按鈕，改顯示提示，避免志工白填一次表單
         a.push('<span class="action-hint">可於 ' + fmtDT.format(from) + ' 起取車</span>');
       }
     }
-    if (b.status === '已取車') a.push('<button class="btn primary small" data-act="return">還車登記</button>');
+    if (b.status === '已取車') a.push('<button class="btn primary small" data-act="return">還車</button>');
     if (isBooked(b.status) || b.status === '待核准') a.push('<button class="btn danger small" data-act="cancel">取消預約</button>');
     return a.join('');
   }
@@ -927,21 +934,408 @@
       });
     }
 
-    if (act === 'pickup' || act === 'return') {
-      var isPickup = act === 'pickup';
+    // 第三階段 3-2：駕駛本人 → 取還車頁面（定位＋拍照）
+    if (act === 'pickup' || act === 'return') startTrip(b, reload);
+
+    // 第三階段 3-2：管理者代為取車／還車（必填原因；不檢查定位、不拍照）
+    if (act === 'proxyPickup' || act === 'proxyReturn') {
+      var isPickup = act === 'proxyPickup';
+      var word = isPickup ? '取車' : '還車';
       var body = summary +
-        '<label>' + (isPickup ? '取車' : '還車') + '里程（公里）<input name="mileage" type="number" required min="0" inputmode="numeric"></label>' +
-        '<label>' + (isPickup ? '取車' : '還車') + '油量' + fuelSelect('fuel') + '</label>' +
+        '<p class="hint">駕駛：' + esc(b.memberName) + '（' + esc(b.memberCode) + '）。代辦不檢查定位、不需拍照，會通知管理者 Discord。</p>' +
+        '<label>代為' + word + '的原因<input name="reason" required maxlength="200" placeholder="例：車停在外面、駕駛手機沒電"></label>' +
+        '<label>' + word + '里程（公里）<input name="mileage" type="number" required min="0" inputmode="numeric"></label>' +
+        '<label>' + word + '油量' + fuelSelect('fuel') + '</label>' +
         '<label>備註（選填）<textarea name="note" maxlength="500" placeholder="車況、異常等"></textarea></label>';
-      openDialog(isPickup ? '取車登記' : '還車登記', body, '送出').then(function (d) {
+      openDialog('代為' + word, body, '送出').then(function (d) {
         if (!d) return;
         api(isPickup ? 'pickup' : 'returnVehicle', {
-          bookingId: b.id, mileage: Number(d.mileage), fuel: d.fuel, note: d.note
+          bookingId: b.id, mileage: Number(d.mileage), fuel: d.fuel, note: d.note, proxyReason: d.reason
         }).then(function () {
-          toast(isPickup ? '已登記取車，行車平安' : '已登記還車，辛苦了');
+          toast('已代為' + word);
           reload();
         }).catch(handleError);
       });
+    }
+  }
+
+  /* ============================================================
+   * 取車／還車頁面（第三階段 3-2：F4 櫃台把關、F5 電子圍籬、F6 拍照）
+   *   ① 定位（最多 15 秒，取誤差最小的一筆）→ ② 6 張照片逐張壓縮上傳 → ③ 里程油量 → 送出
+   *   → 大字確認畫面（伺服器時間）給櫃台看
+   * 後端會重新檢查定位與照片，前端的判斷只是提示
+   * ============================================================ */
+
+  var TRIP_GEO_MAX_MS = 15000;   // 最多定位 15 秒
+  var TRIP_GEO_GOOD_ACC = 20;    // 誤差 20 公尺內就提早結束
+  var PHOTO_MAX_EDGE = 1600;     // 長邊縮到 1600（D2 實測約 250 KB，足以看清刮痕）
+  var PHOTO_TARGET_KB = 450;
+  var PHOTO_UPLOAD_TIMEOUT_MS = 60000;
+  var IS_ANDROID = /Android/i.test(navigator.userAgent);
+
+  function startTrip(b, reload) {
+    api('tripInfo', { bookingId: b.id }).then(function (info) {
+      state.trip = {
+        b: info.booking, info: info, reload: reload, token: state.token,
+        loc: null, geo: null, photos: {}, done: false
+      };
+      Object.keys(info.photos || {}).forEach(function (k) {
+        state.trip.photos[k] = { status: 'done', at: info.photos[k] };
+      });
+      renderTrip();
+      showView('trip');
+      window.scrollTo(0, 0);
+      if (info.geoOn) locateTrip();
+    }).catch(handleError);
+  }
+
+  /** 離開取還車頁面（切分頁、登出時）；已上傳的照片在伺服器，回來可以接著做 */
+  function leaveTrip() {
+    var t = state.trip;
+    if (!t) return;
+    state.trip = null;
+    if (t.clock) clearInterval(t.clock);
+    Object.keys(t.photos).forEach(function (k) { if (t.photos[k].thumb) URL.revokeObjectURL(t.photos[k].thumb); });
+    $('#tripBody').innerHTML = '';
+  }
+
+  function backFromTrip() {
+    var t = state.trip;
+    var reload = t && t.reload;
+    switchTab(state.tab || defaultTab());
+    if (reload) reload();
+  }
+
+  function renderTrip() {
+    var t = state.trip, info = t.info, b = t.b;
+    var isPickup = info.phase === '取車';
+    var n = 0;
+    var html =
+      '<div class="card trip-head">' +
+      '<h2>' + (isPickup ? '🚗 取車' : '🅿️ 還車') + '　' + esc(b.plate) + '</h2>' +
+      '<div class="item-sub">' + fmtRange(b.start, b.end) + '・' + esc(b.purpose) + ' → ' + esc(b.destination) + '</div>' +
+      '</div>';
+
+    if (info.geoOn) {
+      html += '<div class="card"><h3>' + (++n) + '. 確認位置</h3><div id="tripGeo"></div></div>';
+    }
+    if (info.photoOn) {
+      html += '<div class="card"><h3>' + (++n) + '. 拍照（6 張都要拍）</h3>' +
+        '<p class="hint">按「拍照」會開啟相機' + (IS_ANDROID ? '；<b>跳出選單時請選「相機」</b>' : '') +
+        '。照片要在現場拍，拍完會自動上傳。</p><div class="photo-grid">' +
+        info.angles.map(function (a, i) {
+          return '<div class="photo-slot" data-angle="' + esc(a.key) + '">' +
+            '<div class="ps-head"><b>' + (i + 1) + '. ' + esc(a.key) + '</b><span class="ps-status"></span></div>' +
+            '<div class="ps-hint">' + esc(a.hint) + '</div>' +
+            '<img class="ps-thumb" alt="" hidden>' +
+            '<div class="ps-msg"></div>' +
+            '<div class="ps-actions">' +
+            '<label class="btn small primary ps-shoot">📷 拍照<input type="file" accept="image/*" capture="environment" hidden></label>' +
+            '<button type="button" class="btn small ps-retry" hidden>重新上傳</button>' +
+            '</div></div>';
+        }).join('') + '</div></div>';
+    }
+
+    html += '<div class="card"><h3>' + (++n) + '. 填寫' + (isPickup ? '取車' : '還車') + '資料</h3>' +
+      '<form id="tripForm">' +
+      '<label>' + (isPickup ? '取車' : '還車') + '里程（公里）<input name="mileage" type="number" required min="0" inputmode="numeric"></label>' +
+      '<label>' + (isPickup ? '取車' : '還車') + '油量' + fuelSelect('fuel') + '</label>' +
+      (isPickup
+        ? '<label class="check"><input type="checkbox" name="damage"> 發現車損（刮傷、凹陷、故障等）</label>' +
+          '<label id="tripDamageBox" hidden>車損說明<textarea name="damageNote" maxlength="500" ' +
+          'placeholder="例：右後保險桿有 10 公分刮痕（照片 4 可看到）"></textarea>' +
+          '<span class="hint">回報後仍可取車，系統會通知管理者處理</span></label>'
+        : '') +
+      '<label>備註（選填）<textarea name="note" maxlength="500" placeholder="車況、異常等"></textarea></label>' +
+      '<p id="tripMissing" class="hint"></p>' +
+      '<button id="tripSubmit" class="btn block ' + (isPickup ? 'ok' : 'primary') + '" type="submit">' +
+      '送出' + (isPickup ? '取車' : '還車') + '</button>' +
+      '</form>' +
+      '<button type="button" class="btn block trip-back" data-trip-back>返回</button></div>';
+
+    $('#tripBody').innerHTML = html;
+    if (info.geoOn) setGeo('locating', '定位中…第一次會詢問是否允許使用位置，請按「允許」');
+    if (info.photoOn) info.angles.forEach(function (a) { renderSlot(a.key); });
+    updateTripSubmit();
+  }
+
+  /* ---------- ① 定位 ---------- */
+
+  function geoHelp() {
+    return IS_ANDROID
+      ? '請到手機「設定 → 應用程式 → LINE → 權限 → 位置」選「允許」，並確認手機的「定位」已開啟，再按「重新定位」。'
+      : '請到 iPhone「設定 → 隱私權與安全性 → 定位服務」確認已開啟，並在「設定 → LINE → 位置」選「使用 App 期間」，再按「重新定位」。';
+  }
+
+  function setGeo(kind, text) {
+    var box = $('#tripGeo');
+    if (!box) return;
+    var cls = { ok: 'ok', far: 'bad', error: 'bad', locating: 'info' }[kind] || 'info';
+    box.innerHTML = '<div class="trip-result ' + cls + '">' + esc(text) + '</div>' +
+      (kind === 'locating' ? '' : '<button type="button" class="btn small" data-trip-relocate>重新定位</button>');
+  }
+
+  /** 與後端 checkGeo_ 同規則：距離 − 誤差（最多扣 50 公尺）≤ 範圍 */
+  function judgeGeo(loc, info) {
+    var best = null;
+    (info.sites || []).forEach(function (s) {
+      var d = geoDistance(loc, s);
+      if (!best || d < best.dist) best = { site: s.name, dist: Math.round(d) };
+    });
+    if (!best) return { ok: false, dist: 0, site: '' };
+    best.ok = best.dist - Math.min(loc.acc, 50) <= info.radius;
+    return best;
+  }
+
+  function geoDistance(a, b) {
+    var R = 6371000, rad = Math.PI / 180;
+    var dLat = (b.lat - a.lat) * rad, dLng = (b.lng - a.lng) * rad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function locateTrip() {
+    var t = state.trip;
+    if (!t) return;
+    t.loc = null; t.geo = null;
+    updateTripSubmit();
+    if (!navigator.geolocation) { setGeo('error', '這支手機不支援定位，請聯絡管理者代為取還車'); return; }
+    setGeo('locating', '定位中…第一次會詢問是否允許使用位置，請按「允許」');
+    var best = null, finished = false;
+    var watchId = navigator.geolocation.watchPosition(function (p) {
+      var c = p.coords;
+      if (!best || c.accuracy < best.acc) best = { lat: c.latitude, lng: c.longitude, acc: c.accuracy };
+      if (best.acc <= TRIP_GEO_GOOD_ACC) finish();
+      else setGeo('locating', '定位中…目前誤差 ±' + Math.round(best.acc) + ' 公尺，等待更準確的位置');
+    }, function (err) {
+      if (err.code === 1) finish(err); // 權限被拒：不用再等
+    }, { enableHighAccuracy: true, maximumAge: 0, timeout: TRIP_GEO_MAX_MS });
+    var timer = setTimeout(function () { finish(); }, TRIP_GEO_MAX_MS);
+
+    function finish(err) {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      navigator.geolocation.clearWatch(watchId);
+      if (state.trip !== t) return; // 已離開頁面
+      if (!best) {
+        setGeo('error', (err && err.code === 1 ? '✗ 沒有定位權限。' : '✗ 取不到位置（訊號不足）。到戶外或窗邊再試。') + geoHelp());
+        return;
+      }
+      t.loc = best;
+      t.geo = judgeGeo(best, t.info);
+      var acc = '誤差 ±' + Math.round(best.acc) + ' 公尺';
+      if (t.geo.ok) {
+        setGeo('ok', '✔ 在「' + t.geo.site + '」範圍內（距離 ' + t.geo.dist + ' 公尺，' + acc + '）');
+      } else {
+        setGeo('far', '✗ 不在取還車地點（距離「' + t.geo.site + '」' + t.geo.dist.toLocaleString() + ' 公尺，' + acc +
+          '；要在 ' + t.info.radius + ' 公尺內）。請到取還車地點後按「重新定位」；車子不在地點時，請聯絡管理者代為取還車。');
+      }
+      updateTripSubmit();
+    }
+  }
+
+  /* ---------- ② 拍照 ---------- */
+
+  function slotEl(angle) {
+    var found = null;
+    document.querySelectorAll('#tripBody .photo-slot').forEach(function (el) {
+      if (el.getAttribute('data-angle') === angle) found = el;
+    });
+    return found;
+  }
+
+  function renderSlot(angle) {
+    var t = state.trip, el = slotEl(angle);
+    if (!t || !el) return;
+    var p = t.photos[angle] || { status: 'none' };
+    var label = {
+      none: ['未拍', ''], busy: [p.msg || '上傳中…', 'busy'], done: ['✔ 已上傳', 'ok'], error: ['✗ 失敗', 'bad']
+    }[p.status];
+    var st = el.querySelector('.ps-status');
+    st.textContent = label[0];
+    st.className = 'ps-status ' + label[1];
+    el.classList.toggle('done', p.status === 'done');
+    var img = el.querySelector('.ps-thumb');
+    img.hidden = !p.thumb;
+    if (p.thumb) img.src = p.thumb;
+    el.querySelector('.ps-msg').textContent =
+      p.status === 'error' ? (p.error || '') :
+      (p.status === 'done' && !p.thumb && p.at ? '已上傳（' + fmtTime.format(new Date(p.at)) + '）' : '');
+    el.querySelector('.ps-retry').hidden = !(p.status === 'error' && p.blob);
+    el.querySelector('.ps-shoot').firstChild.textContent = p.status === 'done' ? '📷 重拍' : '📷 拍照';
+    el.querySelector('.ps-shoot').classList.toggle('primary', p.status !== 'done');
+    updateTripSubmit();
+  }
+
+  function onTripPhoto(input) {
+    var t = state.trip;
+    var angle = input.closest('.photo-slot').getAttribute('data-angle');
+    var file = input.files && input.files[0];
+    input.value = '';
+    if (!t || !file) return;
+    var old = t.photos[angle];
+    if (old && old.thumb) URL.revokeObjectURL(old.thumb);
+
+    // 舊照片：手機檔案時間太久以前（後端也會再檢查一次）
+    var ageMin = (Date.now() - file.lastModified) / 60000;
+    if (ageMin > t.info.maxPhotoAgeMin) {
+      t.photos[angle] = { status: 'error', error: '這張照片是 ' + Math.round(ageMin).toLocaleString() + ' 分鐘前拍的，請用相機在現場重新拍攝' };
+      renderSlot(angle);
+      return;
+    }
+    t.photos[angle] = { status: 'busy', msg: '處理中…' };
+    renderSlot(angle);
+    compressPhoto(file).then(function (blob) {
+      if (state.trip !== t) return;
+      t.photos[angle] = { status: 'busy', msg: '上傳中…', blob: blob, takenAt: file.lastModified, thumb: URL.createObjectURL(blob) };
+      renderSlot(angle);
+      uploadSlot(angle);
+    }).catch(function () {
+      t.photos[angle] = { status: 'error', error: '無法讀取這張照片，請重拍' };
+      renderSlot(angle);
+    });
+  }
+
+  function uploadSlot(angle) {
+    var t = state.trip, p = t && t.photos[angle];
+    if (!p || !p.blob) return;
+    p.status = 'busy'; p.msg = '上傳中…';
+    renderSlot(angle);
+    blobToBase64(p.blob).then(function (b64) {
+      return api('uploadTripPhoto', {
+        bookingId: t.b.id, phase: t.info.phase, angle: angle, data: b64, takenAt: p.takenAt, loc: t.loc
+      }, { silent: true, timeout: PHOTO_UPLOAD_TIMEOUT_MS });
+    }).then(function () {
+      if (state.trip !== t || t.photos[angle] !== p) return;
+      p.status = 'done';
+      renderSlot(angle);
+    }).catch(function (err) {
+      if (state.trip !== t || t.photos[angle] !== p) return;
+      p.status = 'error';
+      p.error = err && err.message ? err.message.replace('資料可能已經送出，請先到「我的預約」按重新整理確認，再決定是否重試', '請按「重新上傳」') : '上傳失敗';
+      renderSlot(angle);
+    });
+  }
+
+  /** 長邊縮到 PHOTO_MAX_EDGE，JPEG 品質 0.8 起往下調到 PHOTO_TARGET_KB 以內（D2 實測 0.1～1.8 秒） */
+  function compressPhoto(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        var w = img.naturalWidth, h = img.naturalHeight;
+        var scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(w, h));
+        var canvas = document.createElement('canvas');
+        canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+        canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+        var qs = [0.8, 0.7, 0.6, 0.5], i = 0;
+        (function next() {
+          canvas.toBlob(function (blob) {
+            if (!blob) { reject(new Error('壓縮失敗')); return; }
+            if (blob.size / 1024 <= PHOTO_TARGET_KB || i === qs.length - 1) resolve(blob);
+            else { i++; next(); }
+          }, 'image/jpeg', qs[i]);
+        })();
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('無法讀取照片')); };
+      img.src = url;
+    });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(String(r.result).split(',')[1]); };
+      r.onerror = function () { reject(new Error('讀取照片失敗')); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  /* ---------- ③ 送出 ---------- */
+
+  function tripMissing() {
+    var t = state.trip, miss = [];
+    if (!t) return miss;
+    if (t.info.geoOn && !(t.geo && t.geo.ok)) miss.push('位置確認');
+    if (t.info.photoOn) {
+      var left = t.info.angles.filter(function (a) { return !(t.photos[a.key] && t.photos[a.key].status === 'done'); });
+      if (left.length) miss.push('照片（還差 ' + left.length + ' 張）');
+    }
+    return miss;
+  }
+
+  function updateTripSubmit() {
+    var btn = $('#tripSubmit');
+    if (!btn) return;
+    var miss = tripMissing();
+    btn.disabled = miss.length > 0;
+    $('#tripMissing').textContent = miss.length ? '完成後才能送出：' + miss.join('、') : '';
+  }
+
+  function onTripSubmit(e) {
+    e.preventDefault();
+    var t = state.trip, f = e.target;
+    if (!t || tripMissing().length) return;
+    if (!f.reportValidity()) return;
+    var isPickup = t.info.phase === '取車';
+    var damage = isPickup && f.damage.checked;
+    if (damage && !f.damageNote.value.trim()) { toast('發現車損請簡單說明位置與狀況', true); f.damageNote.focus(); return; }
+    api(isPickup ? 'pickup' : 'returnVehicle', {
+      bookingId: t.b.id, mileage: Number(f.mileage.value), fuel: f.fuel.value, note: f.note.value,
+      damage: damage, damageNote: damage ? f.damageNote.value : '', loc: t.loc
+    }).then(function (res) {
+      if (state.trip !== t) return;
+      showTripConfirm(res && res.confirm);
+    }).catch(function (err) {
+      handleError(err);
+      if (err.code === 'GEOFENCE' && t.info.geoOn) locateTrip();
+    });
+  }
+
+  /** 大字確認畫面：給櫃台人員看（時間為伺服器時間；下方時鐘會走，避免拿截圖冒用） */
+  function showTripConfirm(c) {
+    var t = state.trip;
+    if (!c) c = { phase: t.info.phase, plate: t.b.plate, driver: state.user.name, time: new Date().toISOString() };
+    t.done = true;
+    var isPickup = c.phase === '取車';
+    $('#tripBody').innerHTML =
+      '<div class="card trip-confirm ' + (isPickup ? 'pickup' : 'return') + '">' +
+      '<div class="tc-check">✔</div>' +
+      '<div class="tc-title">' + esc(c.phase) + '完成</div>' +
+      '<div class="tc-plate">' + esc(c.plate) + '</div>' +
+      '<div class="tc-row">駕駛：<b>' + esc(c.driver) + '</b></div>' +
+      '<div class="tc-row">' + esc(c.phase) + '時間：<b>' + fmtDT.format(new Date(c.time)) + '</b></div>' +
+      '<div class="tc-clock">現在時間 <span id="tcClock"></span></div>' +
+      '<p class="tc-hint">請將此畫面出示給櫃台人員，確認後' + (isPickup ? '領取' : '交還') + '鑰匙</p>' +
+      '</div>' +
+      '<button type="button" class="btn block primary" data-trip-back>完成</button>';
+    function tick() {
+      var el = $('#tcClock');
+      if (el) el.textContent = new Intl.DateTimeFormat('zh-TW', {
+        timeZone: 'Asia/Taipei', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+      }).format(new Date());
+    }
+    tick();
+    t.clock = setInterval(tick, 1000);
+    window.scrollTo(0, 0);
+  }
+
+  function onTripClick(e) {
+    if (e.target.closest('[data-trip-back]')) { backFromTrip(); return; }
+    if (e.target.closest('[data-trip-relocate]')) { locateTrip(); return; }
+    var retry = e.target.closest('.ps-retry');
+    if (retry) { uploadSlot(retry.closest('.photo-slot').getAttribute('data-angle')); }
+  }
+
+  function onTripChange(e) {
+    if (e.target.matches('.photo-slot input[type=file]')) { onTripPhoto(e.target); return; }
+    if (e.target.name === 'damage') {
+      var box = $('#tripDamageBox');
+      box.hidden = !e.target.checked;
+      if (e.target.checked) box.querySelector('textarea').focus();
     }
   }
 
@@ -959,11 +1353,17 @@
         .sort(function (a, b) { return (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0); });
       var recent = bookings.filter(function (b) { return b.status !== '已取車'; });
 
+      // 第三階段 3-2：別人的預約 → 代為取車／還車（必填原因）；自己的預約請到「我的預約」正常取還車
+      var mine = function (b) { return b.memberCode === state.user.code; };
       $('#adminInUse').innerHTML = inUse.map(function (b) {
-        return bookingCard(b, '<button class="btn small" data-act="return">代為還車</button>', true);
+        return bookingCard(b, mine(b) ? '' : '<button class="btn small" data-act="proxyReturn">代為還車</button>', true);
       }).join('');
       $('#adminRecent').innerHTML = recent.map(function (b) {
-        var act = (isBooked(b.status) || b.status === '待核准') ? '<button class="btn danger small" data-act="cancel">取消</button>' : '';
+        var act = '';
+        if (isBooked(b.status) && !mine(b) && Date.now() >= pickupFrom(b).getTime()) {
+          act += '<button class="btn small" data-act="proxyPickup">代為取車</button>';
+        }
+        if (isBooked(b.status) || b.status === '待核准') act += '<button class="btn danger small" data-act="cancel">取消</button>';
         return bookingCard(b, act, true);
       }).join('');
 
@@ -1073,6 +1473,9 @@
     $('#view-admin').addEventListener('click', onAdminAction);
     $('#view-admin').addEventListener('change', onVehicleStatusChange);
     $('#view-calendar').addEventListener('click', onCalendarClick);
+    $('#tripBody').addEventListener('click', onTripClick);       // 第三階段 3-2
+    $('#tripBody').addEventListener('change', onTripChange);
+    $('#tripBody').addEventListener('submit', onTripSubmit);
     $('#calVehicle').addEventListener('change', renderCalendar);
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { userNavigated = true; switchTab(b.getAttribute('data-tab')); });
