@@ -37,6 +37,10 @@
     .result.warn { background: var(--warn-bg); color: var(--warn); }
     .help { font-size: 13px; color: var(--muted); margin-top: 6px; }
     img.preview { display: block; max-width: 100%; margin-top: 10px; border-radius: 8px; border: 1px solid var(--line); }
+    .live { margin-top: 10px; }
+    .live video { display: block; width: 100%; border-radius: 8px; background: #000; }
+    .live .row { display: flex; gap: 8px; }
+    .live .row .btn { flex: 1; }
     pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; background: var(--bg); padding: 10px; border-radius: 8px; margin: 10px 0 0; }
   </style>
 </head>
@@ -62,6 +66,17 @@
       <p class="hint">按下後應該直接開啟相機；拍一張任何東西即可（例如車子的一角）</p>
       <label class="btn" for="cam">開啟相機拍照</label>
       <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+      <label class="btn secondary" for="cam2">方法 B：跳出選單 → 選「相機」拍照</label>
+      <input id="cam2" type="file" accept="image/*" hidden>
+      <button class="btn" id="btnLive" type="button">方法 C：網頁內相機（Android 請測這個）</button>
+      <div class="live" id="liveBox" hidden>
+        <video id="liveVideo" playsinline autoplay muted></video>
+        <div class="row">
+          <button class="btn" id="btnShoot" type="button">📸 拍下</button>
+          <button class="btn secondary" id="btnLiveClose" type="button">關閉</button>
+        </div>
+        <div class="help" id="liveInfo"></div>
+      </div>
       <label class="btn secondary" for="pick">從相簿選一張（對照用）</label>
       <input id="pick" type="file" accept="image/*" hidden>
       <div id="camOut"></div>
@@ -257,30 +272,83 @@
     return function (e) {
       var file = e.target.files && e.target.files[0];
       e.target.value = '';
-      if (!file) return;
+      if (file) processFile(file, source);
+    };
+  }
+
+  /* ---------- 方法 C：網頁內相機（getUserMedia，不經過 LINE 的相機／相簿選單） ---------- */
+  var liveStream = null;
+  function stopLive() {
+    if (liveStream) liveStream.getTracks().forEach(function (t) { t.stop(); });
+    liveStream = null;
+    $('liveBox').hidden = true;
+  }
+  function onLive() {
+    var out = $('camOut');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      out.innerHTML = ''; out.appendChild(result('bad', '✗ 這個瀏覽器不支援網頁內相機'));
+      R.live = '不支援'; updateSummary(); return;
+    }
+    out.innerHTML = ''; out.appendChild(help('開啟相機中…第一次會詢問相機權限，請按「允許」'));
+    navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 2160 } }
+    }).then(function (stream) {
+      liveStream = stream;
+      var v = $('liveVideo'); v.srcObject = stream;
+      $('liveBox').hidden = false; out.innerHTML = '';
+      var s = stream.getVideoTracks()[0].getSettings ? stream.getVideoTracks()[0].getSettings() : {};
+      $('liveInfo').textContent = '相機解析度：' + (s.width || '?') + '×' + (s.height || '?') + '｜鏡頭：' + (s.facingMode || '未知');
+      R.live = '可開啟，' + (s.width || '?') + '×' + (s.height || '?') + '，鏡頭 ' + (s.facingMode || '未知');
+      updateSummary();
+    }).catch(function (err) {
+      var msg = err.name === 'NotAllowedError' ? '相機權限被拒絕（請到手機設定允許 LINE 使用相機）'
+        : err.name === 'NotFoundError' ? '找不到相機' : (err.name + '：' + err.message);
+      out.innerHTML = ''; out.appendChild(result('bad', '✗ ' + msg));
+      R.live = '失敗：' + msg; updateSummary();
+    });
+  }
+  function onShoot() {
+    var v = $('liveVideo');
+    if (!v.videoWidth) return;
+    var c = document.createElement('canvas');
+    c.width = v.videoWidth; c.height = v.videoHeight;
+    c.getContext('2d').drawImage(v, 0, 0);
+    c.toBlob(function (blob) {
+      stopLive();
+      var file = new File([blob], 'live.jpg', { type: 'image/jpeg', lastModified: Date.now() });
+      processFile(file, '網頁相機');
+    }, 'image/jpeg', 0.92);
+  }
+
+  function processFile(file, source) {
+    {
       var out = $('camOut'); out.innerHTML = ''; out.appendChild(help('處理中…'));
       var ageSec = Math.round((Date.now() - file.lastModified) / 1000);
       var t0 = Date.now();
       loadImage(file).then(function (r) {
         return compress(r.img).then(function (c) {
           URL.revokeObjectURL(r.url);
+          // 壓縮後反而變大（原圖本來就很小）→ 直接用原檔
+          if (c.blob.size >= file.size) c = { blob: file, q: '原檔', w: r.img.naturalWidth, h: r.img.naturalHeight };
           return { img: r.img, c: c };
         });
       }).then(function (x) {
         var ms = Date.now() - t0;
         var p = {
           source: source, origKB: Math.round(file.size / 1024), origWH: x.img.naturalWidth + '×' + x.img.naturalHeight,
-          outKB: Math.round(x.c.blob.size / 1024), outWH: x.c.w + '×' + x.c.h, q: x.c.q, ms: ms, ageSec: ageSec
+          outKB: Math.round(x.c.blob.size / 1024), outWH: x.c.w + '×' + x.c.h, q: x.c.q, ms: ms, ageSec: ageSec,
+          type: file.type || '未知'
         };
         R.photos.push(p);
         out.innerHTML = '';
         var fresh = ageSec <= 120;
-        out.appendChild(result(fresh ? 'ok' : 'warn', (source === '相機' ? '✔ 相機拍照成功' : '相簿選取') +
+        out.appendChild(result(fresh ? 'ok' : 'warn', (source === '相簿' ? '相簿選取' : '✔ 拍照成功（' + source + '）') +
           '｜檔案時間距今 ' + (ageSec < 60 ? ageSec + ' 秒' : Math.round(ageSec / 60) + ' 分鐘') +
           (fresh ? '' : '（看起來是舊照片）')));
         out.appendChild(table([
           ['來源', source],
-          ['原始照片', p.origKB + ' KB，' + p.origWH],
+          ['原始照片', p.origKB + ' KB，' + p.origWH + '（' + p.type + '）'],
           ['壓縮後', p.outKB + ' KB，' + p.outWH + '（品質 ' + p.q + '）'],
           ['壓縮花費', (ms / 1000).toFixed(1) + ' 秒'],
           ['6 張估計上傳量', Math.round(p.outKB * 6 / 1024 * 10) / 10 + ' MB']
@@ -293,7 +361,7 @@
       }).catch(function (err) {
         out.innerHTML = ''; out.appendChild(result('bad', '✗ ' + err.message));
       });
-    };
+    }
   }
 
   /* ---------- 3. 回報 ---------- */
@@ -306,8 +374,9 @@
     if (R.watch) L.push(R.watch.ok
       ? '連續定位 30 秒：' + R.watch.n + ' 筆，誤差 ±' + R.watch.firstAcc + ' → ±' + R.watch.bestAcc + ' 公尺，距離 ' + R.watch.dist + ' 公尺 → ' + R.watch.verdict
       : '連續定位 30 秒：沒有收到位置');
+    if (R.live) L.push('網頁內相機：' + R.live);
     R.photos.forEach(function (p, i) {
-      L.push('照片 ' + (i + 1) + '（' + p.source + '）：原始 ' + p.origKB + ' KB ' + p.origWH + ' → 壓縮 ' + p.outKB + ' KB ' + p.outWH +
+      L.push('照片 ' + (i + 1) + '（' + p.source + '）：原始 ' + p.origKB + ' KB ' + p.origWH + ' ' + p.type + ' → 壓縮 ' + p.outKB + ' KB ' + p.outWH +
         '，' + (p.ms / 1000).toFixed(1) + ' 秒，檔案時間距今 ' + p.ageSec + ' 秒');
     });
     L.push('UA：' + R.env.ua);
@@ -338,6 +407,10 @@
     onWatch();
   });
   $('cam').addEventListener('change', onPhoto('相機'));
+  $('cam2').addEventListener('change', onPhoto('選單'));
+  $('btnLive').addEventListener('click', onLive);
+  $('btnShoot').addEventListener('click', onShoot);
+  $('btnLiveClose').addEventListener('click', stopLive);
   $('pick').addEventListener('change', onPhoto('相簿'));
   $('btnCopy').addEventListener('click', onCopy);
 })();
