@@ -9,5 +9,5 @@
 window.APP_CONFIG = {
   API_URL: 'https://script.google.com/macros/s/AKfycbz3Q_ILYIYoU_VoDmse6q54NGNGDgk2_wV2G6i0keLLYnJbEZkminNGCTiT8Kc-KbKy/exec',
   APP_NAME: '公務車預約平台',
-  LIFF_ID: '2013045382-XqYn8sG4'
+  LIFF_ID: '2012934977-YKU4aAaw'   // 12/13 改接正式（退版／測試環境：'2013045382-XqYn8sG4'）
 };
