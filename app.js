@@ -12,6 +12,11 @@
   var USER_KEY = 'cbp_user';
   var TZ_OFFSET_MS = 8 * 3600 * 1000;
 
+  // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
+  // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
+  var APP_VERSION = '3.1.9';
+  var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
+
   var state = {
     token: null,
     user: null,
@@ -20,7 +25,11 @@
     search: null, // 最近一次查詢的起訖時間 { start, end }
     lineIdToken: null, // 在 LINE 內開啟時，LIFF 取得的 ID token（由後端向 LINE 驗證）
     bindMode: false,   // true＝登入表單用於「LINE 第一次綁定」
-    calFrom: null,     // 行事曆起始日（台灣時間當天 00:00 的毫秒值）
+    calMode: 'week',   // 行事曆模式：week＝7 天、month＝月曆
+    calFrom: null,     // 7 天模式起始日（台灣時間當天 00:00 的毫秒值）
+    calMonth: null,    // 月曆模式的年月 { y, m（0～11） }
+    calKey: null,      // 最近一次查詢的範圍（避免慢回應覆蓋新畫面）
+    calShown: null,    // 目前畫面上資料的範圍 { from, days }
     calData: null      // 行事曆最近一次查詢結果
   };
 
@@ -250,7 +259,11 @@
     ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody'].forEach(function (sel) {
       $(sel).innerHTML = '';
     });
+    state.calMode = 'week';
     state.calFrom = null;
+    state.calMonth = null;
+    state.calKey = null;
+    state.calShown = null;
     state.calData = null;
 
     state.tab = null; // 下次登入時依身分決定預設分頁（defaultTab）
@@ -391,7 +404,7 @@
     userNavigated = true;
     if ($('#dialog').open) $('#dialogCancel').click();
     var home = defaultTab();
-    if (home === 'calendar') state.calFrom = null; // 回到今天
+    if (home === 'calendar') { state.calMode = 'week'; state.calFrom = null; } // 回到 7 天模式的今天
     switchTab(home);
     if (home === 'book') resetSearchForm();
     window.scrollTo(0, 0);
@@ -400,6 +413,7 @@
   function renderShell() {
     var loggedIn = !!state.token;
     $('#btnHome').hidden = !loggedIn;
+    $('#btnFeedback').hidden = !loggedIn; // 意見回饋需登入（後端記錄是誰送的）
     $('#userBox').hidden = !loggedIn;
     $('#tabbar').hidden = !loggedIn;
     if (!loggedIn) { showView('login'); return; }
@@ -608,18 +622,72 @@
     return 'booked';
   }
 
-  function loadCalendar() {
+  /** 台灣時間的年、月（0～11）、日、星期（0＝日） */
+  function twParts(ms) {
+    var d = new Date(ms + TZ_OFFSET_MS);
+    return { y: d.getUTCFullYear(), m: d.getUTCMonth(), d: d.getUTCDate(), wd: d.getUTCDay() };
+  }
+
+  /** 台灣時間某日 00:00 的毫秒值（m、d 超出範圍時自動進位，例如 d＝0 為上個月最後一天） */
+  function twMidnight(y, m, d) { return Date.UTC(y, m, d) - TZ_OFFSET_MS; }
+
+  /** 月曆範圍：當月 1 日所在週的週日 → 月底所在週的週六（35 或 42 天） */
+  function monthGrid() {
+    var first = twMidnight(state.calMonth.y, state.calMonth.m, 1);
+    var last = twMidnight(state.calMonth.y, state.calMonth.m + 1, 0);
+    var from = first - twParts(first).wd * DAY_MS;
+    var end = last + (7 - twParts(last).wd) * DAY_MS;
+    return { from: from, days: Math.round((end - from) / DAY_MS) };
+  }
+
+  /** 目前模式要查詢的範圍 */
+  function calRange() {
+    if (state.calMode === 'month') {
+      if (!state.calMonth) { var t = twParts(todayStartMs()); state.calMonth = { y: t.y, m: t.m }; }
+      return monthGrid();
+    }
     if (state.calFrom === null) state.calFrom = todayStartMs();
+    return { from: state.calFrom, days: CAL_DAYS };
+  }
+
+  function loadCalendar() {
+    var r = calRange();
+    var key = state.calMode + ':' + r.from + ':' + r.days;
+    state.calKey = key;
+    renderCalendarToolbar(r);
     var tk = state.token;
-    var from = state.calFrom;
-    api('calendar', { from: new Date(from).toISOString(), days: CAL_DAYS })
+    api('calendar', { from: new Date(r.from).toISOString(), days: r.days })
       .then(function (data) {
-        if (!isSameSession(tk) || from !== state.calFrom) return; // 已切換週次或登出
+        if (!isSameSession(tk) || key !== state.calKey) return; // 已切換範圍、模式或登出
         state.calData = data;
+        state.calShown = r;
         renderCalendarVehicles(data.vehicles);
         renderCalendar();
       })
-      .catch(handleError);
+      .catch(function (err) {
+        handleError(err);
+        // 查詢失敗：不要留著上一個範圍的內容（避免誤以為已切換），直接顯示原因
+        if (key === state.calKey) {
+          state.calShown = null;
+          $('#calBody').innerHTML = '<div class="empty-hint">' + esc(err && err.message ? err.message : '載入失敗') + '，請按「重新整理」再試一次</div>';
+        }
+      });
+  }
+
+  /** 工具列：模式按鈕、「今天／本月」、標題（日期範圍或年月） */
+  function renderCalendarToolbar(r) {
+    var month = state.calMode === 'month';
+    document.querySelectorAll('[data-cal-mode]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-cal-mode') === state.calMode);
+    });
+    $('[data-cal="today"]').textContent = month ? '本月' : '今天';
+    $('[data-cal="prev"]').setAttribute('aria-label', month ? '上個月' : '前 7 天');
+    $('[data-cal="prev"]').title = month ? '上個月' : '前 7 天';
+    $('[data-cal="next"]').setAttribute('aria-label', month ? '下個月' : '後 7 天');
+    $('[data-cal="next"]').title = month ? '下個月' : '後 7 天';
+    $('#calTitle').textContent = month
+      ? state.calMonth.y + ' 年 ' + (state.calMonth.m + 1) + ' 月'
+      : fmtMD.format(new Date(r.from)) + ' – ' + fmtMD.format(new Date(r.from + (r.days - 1) * DAY_MS));
   }
 
   /** 車輛下拉選單（保留目前的選擇） */
@@ -632,26 +700,64 @@
     sel.value = vehicles.some(function (v) { return v.id === cur; }) ? cur : '';
   }
 
+  /** 某一天（台灣時間）有重疊的預約；vf＝車輛篩選（空字串＝全部） */
+  function bookingsOn(day, vf) {
+    var dayEnd = day + DAY_MS;
+    return state.calData.bookings.filter(function (b) {
+      return (!vf || b.vehicleId === vf) &&
+        new Date(b.start).getTime() < dayEnd && new Date(b.end).getTime() > day;
+    });
+  }
+
   function renderCalendar() {
     var data = state.calData;
-    if (!data) return;
+    if (!data || !state.calShown) return;
     var vf = $('#calVehicle').value;
     var vehicles = data.vehicles.filter(function (v) { return !vf || v.id === vf; });
-    var today = todayStartMs();
-    var html = '';
-
     if (!vehicles.length) {
       $('#calBody').innerHTML = '<div class="empty-hint">目前沒有車輛資料</div>';
       return;
     }
+    if (state.calMode === 'month') renderMonth(vf); else renderWeek(vf, vehicles);
+  }
 
-    for (var i = 0; i < CAL_DAYS; i++) {
-      var day = state.calFrom + i * DAY_MS;
+  /**
+   * 月曆模式：每格顯示日期與當天預約色塊（手機只顯示色條，寬螢幕顯示「時間 車號」）
+   * 點日期 → 切回 7 天模式，從那天開始顯示詳細時段
+   */
+  function renderMonth(vf) {
+    var g = state.calShown;
+    var today = todayStartMs();
+    var MAX_CHIPS = 3;
+    var head = ['日', '一', '二', '三', '四', '五', '六'].map(function (w) { return '<span>' + w + '</span>'; }).join('');
+    var cells = '';
+    for (var i = 0; i < g.days; i++) {
+      var day = g.from + i * DAY_MS;
+      var p = twParts(day);
+      var list = bookingsOn(day, vf);
+      var chips = list.slice(0, MAX_CHIPS).map(function (b) {
+        var s = new Date(b.start).getTime();
+        var label = (s < day ? '續 ' : fmtTime.format(new Date(s)) + ' ') + b.plate;
+        return '<i class="mchip ' + segClass(b) + (b.mine ? ' mine' : '') + '"><span>' + esc(label) + '</span></i>';
+      }).join('');
+      var more = list.length > MAX_CHIPS ? '<em class="mmore">+' + (list.length - MAX_CHIPS) + '</em>' : '';
+      var cls = 'mcell' + (p.m !== state.calMonth.m ? ' other' : '') + (day === today ? ' today' : '') + (day < today ? ' past' : '');
+      cells += '<button type="button" class="' + cls + '" data-cal-day="' + day + '" aria-label="' +
+        esc(dayLabel(day) + (list.length ? '，' + list.length + ' 筆預約' : '，無預約')) + '">' +
+        '<span class="mnum">' + p.d + '</span>' + chips + more + '</button>';
+    }
+    $('#calBody').innerHTML = '<div class="mon"><div class="mon-head">' + head + '</div><div class="mon-grid">' + cells + '</div></div>' +
+      '<p class="hint">點日期可看當天的詳細時段與駕駛' + (canBook() ? '，並可預約' : '') + '</p>';
+  }
+
+  /** 7 天模式：每天每台車一條 24 小時時間軸＋預約清單 */
+  function renderWeek(vf, vehicles) {
+    var today = todayStartMs();
+    var html = '';
+    for (var i = 0; i < state.calShown.days; i++) {
+      var day = state.calShown.from + i * DAY_MS;
       var dayEnd = day + DAY_MS;
-      var list = data.bookings.filter(function (b) {
-        return (!vf || b.vehicleId === vf) &&
-          new Date(b.start).getTime() < dayEnd && new Date(b.end).getTime() > day;
-      });
+      var list = bookingsOn(day, vf);
 
       // 每台車一條 24 小時時間軸
       var tracks = vehicles.map(function (v) {
@@ -684,14 +790,54 @@
   }
 
   function onCalendarClick(e) {
-    var nav = e.target.closest('[data-cal]');
-    if (nav) {
-      var act = nav.getAttribute('data-cal');
-      if (state.calFrom === null) state.calFrom = todayStartMs();
-      state.calFrom = act === 'today' ? todayStartMs() : state.calFrom + (act === 'next' ? 1 : -1) * CAL_DAYS * DAY_MS;
+    // 切換「7 天／月曆」
+    var mb = e.target.closest('[data-cal-mode]');
+    if (mb) {
+      var mode = mb.getAttribute('data-cal-mode');
+      if (mode === state.calMode) return;
+      state.calMode = mode;
+      state.calShown = null;
+      $('#calBody').innerHTML = '<div class="empty-hint">載入中…</div>'; // 先清掉另一種模式的畫面
+      if (mode === 'month') {
+        // 進月曆時顯示 7 天模式目前所在的月份
+        var t = twParts(state.calFrom !== null ? state.calFrom : todayStartMs());
+        state.calMonth = { y: t.y, m: t.m };
+      }
       loadCalendar();
       return;
     }
+
+    // ‹ 今天／本月 ›
+    var nav = e.target.closest('[data-cal]');
+    if (nav) {
+      var act = nav.getAttribute('data-cal');
+      var step = act === 'next' ? 1 : -1;
+      if (state.calMode === 'month') {
+        if (act === 'today') {
+          var n = twParts(todayStartMs());
+          state.calMonth = { y: n.y, m: n.m };
+        } else {
+          var d = new Date(Date.UTC(state.calMonth.y, state.calMonth.m + step, 1));
+          state.calMonth = { y: d.getUTCFullYear(), m: d.getUTCMonth() };
+        }
+      } else {
+        if (state.calFrom === null) state.calFrom = todayStartMs();
+        state.calFrom = act === 'today' ? todayStartMs() : state.calFrom + step * CAL_DAYS * DAY_MS;
+      }
+      loadCalendar();
+      return;
+    }
+
+    // 月曆點日期 → 7 天模式從那天開始
+    var cell = e.target.closest('[data-cal-day]');
+    if (cell) {
+      state.calMode = 'week';
+      state.calFrom = Number(cell.getAttribute('data-cal-day'));
+      loadCalendar();
+      window.scrollTo(0, 0);
+      return;
+    }
+
     var bk = e.target.closest('[data-cal-book]');
     if (bk) bookOnDay(Number(bk.getAttribute('data-cal-book')));
   }
@@ -867,6 +1013,39 @@
     return VALID_TABS.indexOf(t) >= 0 ? t : null;
   }
 
+  /* ============================================================
+   * 意見回饋（第三階段）：寫入試算表「使用者回饋」，並通知管理者 Discord
+   * ============================================================ */
+
+  var FEEDBACK_TYPES = ['問題回報', '功能建議', '其他'];
+  var FEEDBACK_MAX_LEN = 500;
+  var TAB_LABELS = { book: '預約用車', calendar: '行事曆', mine: '我的預約', admin: '管理頁' };
+
+  function openFeedback() {
+    var body =
+      '<label>類型<select name="type" required><option value="">請選擇</option>' +
+      FEEDBACK_TYPES.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') + '</select></label>' +
+      '<label>內容<textarea name="content" required maxlength="' + FEEDBACK_MAX_LEN + '" rows="5" ' +
+      'placeholder="遇到的問題、哪裡不好用、希望增加的功能…"></textarea></label>' +
+      '<p class="hint">會一併記錄你的姓名、目前頁面與版本號，方便管理者回覆。最多 ' + FEEDBACK_MAX_LEN + ' 字。</p>';
+    openDialog('意見回饋', body, '送出').then(function (d) {
+      if (!d) return;
+      api('submitFeedback', {
+        type: d.type,
+        content: d.content,
+        page: TAB_LABELS[state.tab] || '',
+        version: APP_VERSION
+      }).then(function () { toast('已送出，謝謝你的回饋'); }).catch(handleError);
+    });
+  }
+
+  /** 頁尾：聯絡窗口（後端設定，舊版後端沒有此欄位時用預設文字）＋版本號 */
+  function renderFooter() {
+    var c = state.config && state.config.contact ? String(state.config.contact).trim() : '';
+    $('#footContact').textContent = c ? (/^(如有|有問題|請)/.test(c) ? c : '如有問題請洽：' + c) : DEFAULT_CONTACT;
+    $('#footVersion').textContent = '版本 ' + APP_VERSION;
+  }
+
   function init() {
     if (CFG.APP_NAME) {
       document.title = CFG.APP_NAME;
@@ -888,6 +1067,7 @@
     $('#btnLogout').addEventListener('click', function () { logout(false); });
     $('#btnHome').addEventListener('click', goHome);
     $('#appTitle').addEventListener('click', goHome);
+    $('#btnFeedback').addEventListener('click', openFeedback);
     $('#vehicleList').addEventListener('click', onVehicleClick);
     $('#myList').addEventListener('click', onMyAction);
     $('#view-admin').addEventListener('click', onAdminAction);
@@ -906,6 +1086,7 @@
 
     initSearchForm();
     renderShell();
+    renderFooter();
 
     if (!CFG.API_URL) {
       toast('尚未設定 API_URL，請編輯 config.js', true);
@@ -913,7 +1094,7 @@
     }
 
     // 讀取規則設定（公開 API）
-    api('config').then(function (c) { state.config = c; renderRuleHint(); }).catch(function () { /* 不影響使用 */ });
+    api('config').then(function (c) { state.config = c; renderRuleHint(); renderFooter(); }).catch(function () { /* 不影響使用 */ });
 
     initLine().then(function () {
       // LIFF 會先把參數放在 liff.state，init 之後才轉回 ?tab=…，所以這裡再讀一次

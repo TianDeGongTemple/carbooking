@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=9">
 
 </head>
 <body>
@@ -85,9 +85,16 @@
         <button class="btn small" type="button" data-refresh="calendar">重新整理</button>
       </div>
       <div class="cal-toolbar">
-        <button class="btn small" type="button" data-cal="prev">‹ 前 7 天</button>
+        <div class="seg-toggle" role="group" aria-label="顯示方式">
+          <button type="button" data-cal-mode="week" class="active">7 天</button>
+          <button type="button" data-cal-mode="month">月曆</button>
+        </div>
+        <button class="btn small nav" type="button" data-cal="prev" aria-label="往前">‹</button>
         <button class="btn small" type="button" data-cal="today">今天</button>
-        <button class="btn small" type="button" data-cal="next">後 7 天 ›</button>
+        <button class="btn small nav" type="button" data-cal="next" aria-label="往後">›</button>
+      </div>
+      <div class="cal-toolbar">
+        <b id="calTitle" class="cal-title"></b>
         <select id="calVehicle" aria-label="車輛"><option value="">全部車輛</option></select>
       </div>
       <div class="cal-legend">
@@ -122,6 +129,15 @@
       <div id="adminVehicles" class="list"></div>
       <p class="hint">志工名冊、預約規則、行車紀錄報表請直接開啟 Google 試算表維護與匯出。</p>
     </section>
+
+    <!-- 頁尾：聯絡窗口（後端「設定」工作表「聯絡窗口」，公開資訊）＋前端版本號（回報問題時對照用） -->
+    <footer class="app-footer">
+      <button id="btnFeedback" class="btn small feedback-btn" type="button" hidden>💬 意見回饋</button>
+      <div class="foot-info">
+        <span id="footContact">如有問題請找 SE</span>
+        <span id="footVersion"></span>
+      </div>
+    </footer>
   </main>
 
   <!-- 底部分頁列 -->
@@ -148,7 +164,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=7"></script>
-  <script src="app.js?v=7"></script>
+  <script src="config.js?v=9"></script>
+  <script src="app.js?v=9"></script>
 </body>
 </html>
