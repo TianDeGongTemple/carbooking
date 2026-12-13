@@ -140,7 +140,7 @@
     var ua = navigator.userAgent;
     R.env = {
       os: /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : (/Android/i.test(ua) ? 'Android' : '電腦／其他'),
-      line: /Line\//i.test(ua) ? '是' : '否',
+      line: /Line\//i.test(ua) ? (/LIFF/.test(ua) ? '是（LIFF）' : '是（一般）') : '否',
       https: window.isSecureContext ? '是' : '否（定位、相機可能被擋）',
       geo: 'geolocation' in navigator ? '支援' : '不支援',
       ua: ua
