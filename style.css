@@ -40,6 +40,15 @@ body {
   background: var(--primary); color: #fff;
 }
 .topbar h1 { margin: 0; font-size: 18px; font-weight: 700; }
+/* 回首頁：🏠 按鈕＋可點的標題 */
+.topbar-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.home-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 36px; height: 36px; margin-left: -6px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: #fff; cursor: pointer;
+}
+.home-btn:active, .home-btn:hover { background: rgba(255, 255, 255, .15); }
+.app-title { cursor: pointer; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .userbox { display: flex; align-items: center; gap: 10px; font-size: 14px; }
 .userbox .btn-link { color: #fff; }
 

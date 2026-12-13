@@ -24,6 +24,7 @@
     calData: null      // 行事曆最近一次查詢結果
   };
 
+  var userNavigated = false; // 使用者是否已自己點過分頁／首頁（啟動時的身分確認不覆蓋使用者的選擇）
   var CAL_DAYS = 7;
   var DAY_MS = 24 * 3600 * 1000;
   var VALID_TABS = ['book', 'calendar', 'mine', 'admin'];
@@ -381,8 +382,24 @@
     return tab;
   }
 
+  /**
+   * 回首頁（🏠 按鈕或點標題）：回到預設分頁的初始畫面
+   * 授權駕駛／管理者 → 預約用車（查詢條件重設）；一般成員 → 行事曆（今天）
+   */
+  function goHome() {
+    if (!state.token) return;
+    userNavigated = true;
+    if ($('#dialog').open) $('#dialogCancel').click();
+    var home = defaultTab();
+    if (home === 'calendar') state.calFrom = null; // 回到今天
+    switchTab(home);
+    if (home === 'book') resetSearchForm();
+    window.scrollTo(0, 0);
+  }
+
   function renderShell() {
     var loggedIn = !!state.token;
+    $('#btnHome').hidden = !loggedIn;
     $('#userBox').hidden = !loggedIn;
     $('#tabbar').hidden = !loggedIn;
     if (!loggedIn) { showView('login'); return; }
@@ -681,6 +698,7 @@
 
   /** 從行事曆「預約這天」：帶入當天 09:00（今天則為下一個整點）起 2 小時，切到預約分頁 */
   function bookOnDay(dayMs) {
+    userNavigated = true;
     var start = dayMs + 9 * 3600 * 1000;
     var nextHour = Math.ceil(Date.now() / 3600000) * 3600000;
     if (start < nextHour) start = nextHour;
@@ -868,6 +886,8 @@
     $('#formLogin').addEventListener('submit', onLogin);
     $('#formSearch').addEventListener('submit', onSearch);
     $('#btnLogout').addEventListener('click', function () { logout(false); });
+    $('#btnHome').addEventListener('click', goHome);
+    $('#appTitle').addEventListener('click', goHome);
     $('#vehicleList').addEventListener('click', onVehicleClick);
     $('#myList').addEventListener('click', onMyAction);
     $('#view-admin').addEventListener('click', onAdminAction);
@@ -875,7 +895,7 @@
     $('#view-calendar').addEventListener('click', onCalendarClick);
     $('#calVehicle').addEventListener('change', renderCalendar);
     document.querySelectorAll('.tabbar button').forEach(function (b) {
-      b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
+      b.addEventListener('click', function () { userNavigated = true; switchTab(b.getAttribute('data-tab')); });
     });
     document.querySelectorAll('[data-refresh]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -899,11 +919,15 @@
       // LIFF 會先把參數放在 liff.state，init 之後才轉回 ?tab=…，所以這裡再讀一次
       var t2 = readTabParam();
       if (t2 && t2 !== qTab) state.tab = t2;
+      var wantTab = t2 || qTab; // 網址指定的分頁（沒有＝依身分的預設分頁）
 
       // 已登入：向後端確認身分是否仍有效（角色可能已被調整）
       if (state.token) {
         api('me').then(function (u) {
           setSession(state.token, u);
+          // 身分確認後重新決定分頁（舊版存的身分沒有「授權駕駛」，一開始可能被導到行事曆）；
+          // 使用者已自己點過分頁就不動
+          if (!userNavigated) state.tab = wantTab;
           renderShell();
         }).catch(function () { /* UNAUTHORIZED 已在 api() 內處理 */ });
         return;

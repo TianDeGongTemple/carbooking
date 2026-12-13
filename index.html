@@ -13,11 +13,22 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <link rel="stylesheet" href="style.css">
+  <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
+  <link rel="stylesheet" href="style.css?v=7">
+
 </head>
 <body>
   <header class="topbar">
-    <h1 id="appTitle">公務車預約平台</h1>
+    <!-- 回首頁：按鈕或點標題（授權駕駛→預約查詢；一般成員→行事曆今天） -->
+    <div class="topbar-left">
+      <button id="btnHome" class="home-btn" type="button" aria-label="回首頁" title="回首頁" hidden>
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/>
+        </svg>
+      </button>
+      <h1 id="appTitle" class="app-title" title="回首頁">公務車預約平台</h1>
+    </div>
     <div id="userBox" class="userbox" hidden>
       <span id="userName"></span>
       <button id="btnLogout" class="btn-link" type="button">登出</button>
@@ -137,7 +148,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="config.js?v=7"></script>
+  <script src="app.js?v=7"></script>
 </body>
 </html>
