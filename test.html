@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>定位與拍照測試</title>
+  <!--
+    第三階段 3-2 前置驗證（D2）：LINE 內建瀏覽器能否取得定位、開啟相機、在手機端壓縮照片
+    - 純前端，不連線任何後端，不上傳照片或位置；結果只顯示在畫面上
+    - 取還車地點與範圍：Q6 業主回覆（2026-12-13）
+  -->
+  <style>
+    :root {
+      --bg: #f5f6fa; --card: #fff; --text: #1c2333; --muted: #6b7385; --line: #e3e7ef;
+      --primary: #1f5fd1; --ok: #1e9e48; --ok-bg: #e7f6ec; --bad: #d93025; --bad-bg: #fdecea;
+      --warn: #b26a00; --warn-bg: #fff3dc;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text);
+      font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", sans-serif; }
+    header { background: var(--primary); color: #fff; padding: 14px 16px; font-weight: 700; font-size: 18px; }
+    .banner { background: var(--warn-bg); color: var(--warn); font-size: 13px; text-align: center; padding: 4px 8px; }
+    main { max-width: 720px; margin: 0 auto; padding: 16px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+    h2 { font-size: 17px; margin: 0 0 8px; }
+    .hint { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+    .btn { display: block; width: 100%; min-height: 46px; margin: 8px 0 0; border: 0; border-radius: 10px;
+      background: var(--primary); color: #fff; font: inherit; font-weight: 700; text-align: center; line-height: 46px; cursor: pointer; }
+    .btn.secondary { background: #fff; color: var(--primary); border: 1px solid var(--line); }
+    .btn:disabled { opacity: .5; }
+    table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+    th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 400; white-space: nowrap; width: 1%; }
+    .result { margin-top: 10px; padding: 8px 10px; border-radius: 10px; font-weight: 700; }
+    .result.ok { background: var(--ok-bg); color: var(--ok); }
+    .result.bad { background: var(--bad-bg); color: var(--bad); }
+    .result.warn { background: var(--warn-bg); color: var(--warn); }
+    .help { font-size: 13px; color: var(--muted); margin-top: 6px; }
+    img.preview { display: block; max-width: 100%; margin-top: 10px; border-radius: 8px; border: 1px solid var(--line); }
+    pre { white-space: pre-wrap; word-break: break-word; font-size: 13px; background: var(--bg); padding: 10px; border-radius: 8px; margin: 10px 0 0; }
+  </style>
+</head>
+<body>
+  <header>定位與拍照測試</header>
+  <div class="banner">測試頁：所有計算都在你的手機上完成，不會上傳位置或照片</div>
+  <main>
+    <section class="card">
+      <h2>0. 環境</h2>
+      <table id="envTable"></table>
+    </section>
+
+    <section class="card">
+      <h2>1. 定位</h2>
+      <p class="hint">取還車地點：南園二路 98 號｜允許範圍 100 公尺｜第一次按時，手機會詢問是否允許使用位置，請按「允許」</p>
+      <button class="btn" id="btnGeo" type="button">取得目前位置（一次）</button>
+      <button class="btn secondary" id="btnWatch" type="button">連續定位 30 秒（看誤差會不會變小）</button>
+      <div id="geoOut"></div>
+    </section>
+
+    <section class="card">
+      <h2>2. 拍照</h2>
+      <p class="hint">按下後應該直接開啟相機；拍一張任何東西即可（例如車子的一角）</p>
+      <label class="btn" for="cam">開啟相機拍照</label>
+      <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+      <label class="btn secondary" for="pick">從相簿選一張（對照用）</label>
+      <input id="pick" type="file" accept="image/*" hidden>
+      <div id="camOut"></div>
+    </section>
+
+    <section class="card">
+      <h2>3. 回報結果</h2>
+      <p class="hint">測完按「複製測試結果」，貼給系統負責人；複製不了時，直接截圖這一區</p>
+      <button class="btn" id="btnCopy" type="button">複製測試結果</button>
+      <pre id="summary">（尚未測試）</pre>
+    </section>
+  </main>
+
+<script>
+(function () {
+  'use strict';
+
+  // 取還車地點（Q6）
+  var TARGET = { lat: 24.9557316, lng: 121.2068379 };
+  var RADIUS = 100;              // 公尺
+  var MAX_EDGE = 1600;           // 壓縮後長邊像素
+  var TARGET_KB = 450;           // 壓縮目標大小
+
+  var R = { env: {}, geo: null, watch: null, photos: [] };
+
+  function $(id) { return document.getElementById(id); }
+  function row(label, value) {
+    var tr = document.createElement('tr');
+    var th = document.createElement('th'); th.textContent = label;
+    var td = document.createElement('td'); td.textContent = value;
+    tr.appendChild(th); tr.appendChild(td);
+    return tr;
+  }
+  function table(rows) {
+    var t = document.createElement('table');
+    rows.forEach(function (r) { t.appendChild(row(r[0], r[1])); });
+    return t;
+  }
+  function result(cls, text) {
+    var d = document.createElement('div'); d.className = 'result ' + cls; d.textContent = text; return d;
+  }
+  function help(text) {
+    var d = document.createElement('div'); d.className = 'help'; d.textContent = text; return d;
+  }
+  function fmtTime(d) {
+    return d.toLocaleTimeString('zh-TW', { hour12: false });
+  }
+  function kb(bytes) { return Math.round(bytes / 1024) + ' KB'; }
+
+  /** 兩點距離（公尺，haversine） */
+  function distance(a, b) {
+    var toRad = Math.PI / 180, R0 = 6371000;
+    var dLat = (b.lat - a.lat) * toRad, dLng = (b.lng - a.lng) * toRad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.cos(a.lat * toRad) * Math.cos(b.lat * toRad) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * R0 * Math.asin(Math.sqrt(h));
+  }
+
+  /* ---------- 0. 環境 ---------- */
+  function detectEnv() {
+    var ua = navigator.userAgent;
+    R.env = {
+      os: /iPhone|iPad|iPod/i.test(ua) ? 'iOS' : (/Android/i.test(ua) ? 'Android' : '電腦／其他'),
+      line: /Line\//i.test(ua) ? '是' : '否',
+      https: window.isSecureContext ? '是' : '否（定位、相機可能被擋）',
+      geo: 'geolocation' in navigator ? '支援' : '不支援',
+      ua: ua
+    };
+    var t = $('envTable');
+    [['手機系統', R.env.os], ['LINE 內建瀏覽器', R.env.line], ['安全連線（HTTPS）', R.env.https],
+     ['定位功能', R.env.geo]].forEach(function (r) { t.appendChild(row(r[0], r[1])); });
+    if (R.env.line === '否') {
+      $('envTable').parentNode.appendChild(help('目前不是在 LINE 裡開啟。正式測試請把網址傳到 LINE 聊天室，再從 LINE 點開。'));
+    }
+  }
+
+  /* ---------- 1. 定位 ---------- */
+  function geoErrorText(err) {
+    if (err.code === 1) {
+      return R.env.os === 'iOS'
+        ? '被拒絕使用位置。iPhone：設定 → LINE → 位置 → 選「使用 App 期間」，然後重新開啟這一頁。'
+        : '被拒絕使用位置。Android：設定 → 應用程式 → LINE → 權限 → 位置 → 允許，然後重新開啟這一頁。';
+    }
+    if (err.code === 2) return '無法取得位置（訊號不足）。請到窗邊或戶外再試一次，並確認手機的定位服務已開啟。';
+    if (err.code === 3) return '定位逾時（20 秒內沒有結果）。請到窗邊或戶外再試一次。';
+    return '定位失敗：' + err.message;
+  }
+
+  function judge(dist, acc) {
+    if (dist <= RADIUS) return ['ok', '✔ 在範圍內（距離 ' + Math.round(dist) + ' 公尺 ≤ ' + RADIUS + ' 公尺）'];
+    if (dist - acc <= RADIUS) return ['warn', '△ 距離 ' + Math.round(dist) + ' 公尺，超出範圍；但誤差有 ±' + Math.round(acc) + ' 公尺，實際可能在範圍內'];
+    return ['bad', '✗ 不在範圍內（距離 ' + Math.round(dist) + ' 公尺 > ' + RADIUS + ' 公尺）'];
+  }
+
+  function onGeo() {
+    var out = $('geoOut'); out.innerHTML = ''; out.appendChild(help('定位中…（最多 20 秒）'));
+    var t0 = Date.now();
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var c = pos.coords, ms = Date.now() - t0;
+      var here = { lat: c.latitude, lng: c.longitude };
+      var dist = distance(here, TARGET);
+      var j = judge(dist, c.accuracy);
+      R.geo = { ok: true, dist: Math.round(dist), acc: Math.round(c.accuracy), ms: ms, verdict: j[1], time: fmtTime(new Date()) };
+      out.innerHTML = '';
+      out.appendChild(result(j[0], j[1]));
+      out.appendChild(table([
+        ['距離取還車地點', Math.round(dist) + ' 公尺'],
+        ['定位誤差', '±' + Math.round(c.accuracy) + ' 公尺'],
+        ['花費時間', (ms / 1000).toFixed(1) + ' 秒'],
+        ['目前座標', c.latitude.toFixed(6) + ', ' + c.longitude.toFixed(6)]
+      ]));
+      updateSummary();
+    }, function (err) {
+      R.geo = { ok: false, error: geoErrorText(err), time: fmtTime(new Date()) };
+      out.innerHTML = '';
+      out.appendChild(result('bad', '✗ ' + geoErrorText(err)));
+      updateSummary();
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+  }
+
+  function onWatch() {
+    var btn = $('btnWatch'), out = $('geoOut');
+    btn.disabled = true;
+    var samples = [], t0 = Date.now(), left = 30;
+    out.innerHTML = ''; var status = help('連續定位中…剩 30 秒'); out.appendChild(status);
+    var id = navigator.geolocation.watchPosition(function (pos) {
+      var c = pos.coords;
+      samples.push({ acc: c.accuracy, dist: distance({ lat: c.latitude, lng: c.longitude }, TARGET), t: Date.now() - t0 });
+    }, function (err) {
+      status.textContent = '✗ ' + geoErrorText(err);
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    var timer = setInterval(function () {
+      left--;
+      status.textContent = '連續定位中…剩 ' + left + ' 秒（已收到 ' + samples.length + ' 筆）';
+      if (left > 0) return;
+      clearInterval(timer);
+      navigator.geolocation.clearWatch(id);
+      btn.disabled = false;
+      out.innerHTML = '';
+      if (!samples.length) {
+        R.watch = { ok: false };
+        out.appendChild(result('bad', '✗ 30 秒內沒有收到任何位置'));
+        updateSummary();
+        return;
+      }
+      var first = samples[0], best = samples.reduce(function (a, b) { return b.acc < a.acc ? b : a; });
+      var j = judge(best.dist, best.acc);
+      R.watch = { ok: true, n: samples.length, firstAcc: Math.round(first.acc), bestAcc: Math.round(best.acc),
+        bestAt: Math.round(best.t / 1000), dist: Math.round(best.dist), verdict: j[1] };
+      out.appendChild(result(j[0], j[1]));
+      out.appendChild(table([
+        ['收到筆數', samples.length + ' 筆'],
+        ['第一筆誤差', '±' + R.watch.firstAcc + ' 公尺'],
+        ['最佳誤差', '±' + R.watch.bestAcc + ' 公尺（第 ' + R.watch.bestAt + ' 秒）'],
+        ['最佳一筆的距離', R.watch.dist + ' 公尺']
+      ]));
+      updateSummary();
+    }, 1000);
+  }
+
+  /* ---------- 2. 拍照與壓縮 ---------- */
+  function loadImage(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { resolve({ img: img, url: url }); };
+      img.onerror = function () { reject(new Error('無法讀取這張照片')); };
+      img.src = url;
+    });
+  }
+
+  function toBlob(canvas, q) {
+    return new Promise(function (resolve) { canvas.toBlob(resolve, 'image/jpeg', q); });
+  }
+
+  /** 長邊縮到 MAX_EDGE，品質從 0.8 往下調，直到小於 TARGET_KB */
+  function compress(img) {
+    var w = img.naturalWidth, h = img.naturalHeight, scale = Math.min(1, MAX_EDGE / Math.max(w, h));
+    var canvas = document.createElement('canvas');
+    canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    var qs = [0.8, 0.7, 0.6, 0.5], i = 0;
+    function next() {
+      return toBlob(canvas, qs[i]).then(function (blob) {
+        if (blob.size / 1024 <= TARGET_KB || i === qs.length - 1) return { blob: blob, q: qs[i], w: canvas.width, h: canvas.height };
+        i++; return next();
+      });
+    }
+    return next();
+  }
+
+  function onPhoto(source) {
+    return function (e) {
+      var file = e.target.files && e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      var out = $('camOut'); out.innerHTML = ''; out.appendChild(help('處理中…'));
+      var ageSec = Math.round((Date.now() - file.lastModified) / 1000);
+      var t0 = Date.now();
+      loadImage(file).then(function (r) {
+        return compress(r.img).then(function (c) {
+          URL.revokeObjectURL(r.url);
+          return { img: r.img, c: c };
+        });
+      }).then(function (x) {
+        var ms = Date.now() - t0;
+        var p = {
+          source: source, origKB: Math.round(file.size / 1024), origWH: x.img.naturalWidth + '×' + x.img.naturalHeight,
+          outKB: Math.round(x.c.blob.size / 1024), outWH: x.c.w + '×' + x.c.h, q: x.c.q, ms: ms, ageSec: ageSec
+        };
+        R.photos.push(p);
+        out.innerHTML = '';
+        var fresh = ageSec <= 120;
+        out.appendChild(result(fresh ? 'ok' : 'warn', (source === '相機' ? '✔ 相機拍照成功' : '相簿選取') +
+          '｜檔案時間距今 ' + (ageSec < 60 ? ageSec + ' 秒' : Math.round(ageSec / 60) + ' 分鐘') +
+          (fresh ? '' : '（看起來是舊照片）')));
+        out.appendChild(table([
+          ['來源', source],
+          ['原始照片', p.origKB + ' KB，' + p.origWH],
+          ['壓縮後', p.outKB + ' KB，' + p.outWH + '（品質 ' + p.q + '）'],
+          ['壓縮花費', (ms / 1000).toFixed(1) + ' 秒'],
+          ['6 張估計上傳量', Math.round(p.outKB * 6 / 1024 * 10) / 10 + ' MB']
+        ]));
+        var img = document.createElement('img'); img.className = 'preview'; img.alt = '壓縮後預覽';
+        img.src = URL.createObjectURL(x.c.blob);
+        out.appendChild(help('壓縮後預覽（放大看看細節是否清楚）：'));
+        out.appendChild(img);
+        updateSummary();
+      }).catch(function (err) {
+        out.innerHTML = ''; out.appendChild(result('bad', '✗ ' + err.message));
+      });
+    };
+  }
+
+  /* ---------- 3. 回報 ---------- */
+  function updateSummary() {
+    var L = ['【定位與拍照測試】' + new Date().toLocaleString('zh-TW', { hour12: false }),
+      '手機：' + R.env.os + '｜LINE 內建瀏覽器：' + R.env.line + '｜HTTPS：' + R.env.https];
+    if (R.geo) L.push(R.geo.ok
+      ? '定位（一次）：距離 ' + R.geo.dist + ' 公尺、誤差 ±' + R.geo.acc + ' 公尺、' + (R.geo.ms / 1000).toFixed(1) + ' 秒 → ' + R.geo.verdict
+      : '定位（一次）：失敗 → ' + R.geo.error);
+    if (R.watch) L.push(R.watch.ok
+      ? '連續定位 30 秒：' + R.watch.n + ' 筆，誤差 ±' + R.watch.firstAcc + ' → ±' + R.watch.bestAcc + ' 公尺，距離 ' + R.watch.dist + ' 公尺 → ' + R.watch.verdict
+      : '連續定位 30 秒：沒有收到位置');
+    R.photos.forEach(function (p, i) {
+      L.push('照片 ' + (i + 1) + '（' + p.source + '）：原始 ' + p.origKB + ' KB ' + p.origWH + ' → 壓縮 ' + p.outKB + ' KB ' + p.outWH +
+        '，' + (p.ms / 1000).toFixed(1) + ' 秒，檔案時間距今 ' + p.ageSec + ' 秒');
+    });
+    L.push('UA：' + R.env.ua);
+    $('summary').textContent = L.join('\n');
+  }
+
+  function onCopy() {
+    var text = $('summary').textContent;
+    function fallback() {
+      var range = document.createRange(); range.selectNodeContents($('summary'));
+      var sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) { /* 不支援 */ }
+      alert(ok ? '已複製' : '無法自動複製，請長按下方文字複製，或直接截圖');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { alert('已複製，可以貼到 LINE 給系統負責人'); }, fallback);
+    } else fallback();
+  }
+
+  detectEnv();
+  updateSummary();
+  $('btnGeo').addEventListener('click', function () {
+    if (!('geolocation' in navigator)) { $('geoOut').textContent = '這個瀏覽器不支援定位'; return; }
+    onGeo();
+  });
+  $('btnWatch').addEventListener('click', function () {
+    if (!('geolocation' in navigator)) { $('geoOut').textContent = '這個瀏覽器不支援定位'; return; }
+    onWatch();
+  });
+  $('cam').addEventListener('change', onPhoto('相機'));
+  $('pick').addEventListener('change', onPhoto('相簿'));
+  $('btnCopy').addEventListener('click', onCopy);
+})();
+</script>
+</body>
+</html>
