@@ -43,6 +43,7 @@
           <button id="btnLogin" class="btn primary block" type="submit">登入</button>
         </form>
         <p class="hint">忘記志工代碼請洽管理者。</p>
+        <p class="hint">沒有駕駛授權的成員也可以登入查看「行事曆」。</p>
       </div>
     </section>
 
@@ -66,6 +67,27 @@
       <div id="vehicleList" class="list"></div>
     </section>
 
+    <!-- ========== 行事曆（第三階段 3-1，所有成員） ========== -->
+    <section id="view-calendar" class="view" hidden>
+      <div class="section-head">
+        <h2>行事曆</h2>
+        <button class="btn small" type="button" data-refresh="calendar">重新整理</button>
+      </div>
+      <div class="cal-toolbar">
+        <button class="btn small" type="button" data-cal="prev">‹ 前 7 天</button>
+        <button class="btn small" type="button" data-cal="today">今天</button>
+        <button class="btn small" type="button" data-cal="next">後 7 天 ›</button>
+        <select id="calVehicle" aria-label="車輛"><option value="">全部車輛</option></select>
+      </div>
+      <div class="cal-legend">
+        <span><i class="seg booked"></i>已預約</span>
+        <span><i class="seg inuse"></i>使用中</span>
+        <span><i class="seg returned"></i>已還車</span>
+        <span><i class="seg overdue"></i>逾時未還</span>
+      </div>
+      <div id="calBody"></div>
+    </section>
+
     <!-- ========== 我的預約 ========== -->
     <section id="view-mine" class="view" hidden>
       <div class="section-head">
@@ -81,8 +103,6 @@
         <h2>管理頁</h2>
         <button class="btn small" type="button" data-refresh="admin">重新整理</button>
       </div>
-      <h3>待核准</h3>
-      <div id="adminPending" class="list"></div>
       <h3>使用中</h3>
       <div id="adminInUse" class="list"></div>
       <h3>近期預約</h3>
@@ -95,7 +115,8 @@
 
   <!-- 底部分頁列 -->
   <nav id="tabbar" class="tabbar" hidden>
-    <button type="button" data-tab="book" class="active">預約用車</button>
+    <button type="button" data-tab="book" id="tabBook" class="active" hidden>預約用車</button>
+    <button type="button" data-tab="calendar">行事曆</button>
     <button type="button" data-tab="mine">我的預約</button>
     <button type="button" data-tab="admin" id="tabAdmin" hidden>管理頁</button>
   </nav>

@@ -19,8 +19,14 @@
     tab: 'book',
     search: null, // 最近一次查詢的起訖時間 { start, end }
     lineIdToken: null, // 在 LINE 內開啟時，LIFF 取得的 ID token（由後端向 LINE 驗證）
-    bindMode: false    // true＝登入表單用於「LINE 第一次綁定」
+    bindMode: false,   // true＝登入表單用於「LINE 第一次綁定」
+    calFrom: null,     // 行事曆起始日（台灣時間當天 00:00 的毫秒值）
+    calData: null      // 行事曆最近一次查詢結果
   };
+
+  var CAL_DAYS = 7;
+  var DAY_MS = 24 * 3600 * 1000;
+  var VALID_TABS = ['book', 'calendar', 'mine', 'admin'];
 
   /* ============================================================
    * 小工具
@@ -72,8 +78,12 @@
     return fmtDT.format(s) + ' – ' + fmtDT.format(e);
   }
 
+  /** 「已預約、尚未取車」（舊資料「已核准」視同；與後端 isBookedStatus_ 相同） */
+  function isBooked(status) { return status === '已預約' || status === '已核准'; }
+
   var STATUS_CLASS = {
-    '待核准': 'warn', '已核准': 'ok', '已取車': 'primary',
+    // 顏色與行事曆時間軸一致：已預約＝藍、已取車（使用中）＝綠
+    '已預約': 'primary', '待核准': 'warn', '已核准': 'primary', '已取車': 'ok',
     '已還車': '', '已取消': '', '已駁回': 'danger',
     '可用': 'ok', '停用': 'danger', '保養中': 'warn'
   };
@@ -106,7 +116,7 @@
   var LOGIN_ACTIONS = ['login', 'lineLogin', 'lineBind'];
   /** 會寫入資料的動作（逾時時提示先確認，避免重複送出） */
   var WRITE_ACTIONS = ['createBooking', 'cancelBooking', 'pickup', 'returnVehicle',
-    'approveBooking', 'rejectBooking', 'setVehicleStatus', 'lineBind'];
+    'setVehicleStatus', 'lineBind'];
   var API_TIMEOUT_MS = 20000;
 
   function api(action, params) {
@@ -236,11 +246,13 @@
     my.innerHTML = '';
 
     $('#view-admin')._bookings = [];
-    ['#adminPending', '#adminInUse', '#adminRecent', '#adminVehicles'].forEach(function (sel) {
+    ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody'].forEach(function (sel) {
       $(sel).innerHTML = '';
     });
+    state.calFrom = null;
+    state.calData = null;
 
-    state.tab = 'book';
+    state.tab = null; // 下次登入時依身分決定預設分頁（defaultTab）
   }
 
   /**
@@ -350,9 +362,23 @@
    * ============================================================ */
 
   function showView(name) {
-    ['login', 'book', 'mine', 'admin'].forEach(function (v) {
+    ['login', 'book', 'calendar', 'mine', 'admin'].forEach(function (v) {
       $('#view-' + v).hidden = v !== name;
     });
+  }
+
+  /** 是否可直接預約（授權駕駛或管理者；舊版登入資料沒有 canBook 時，等 me 回來再判斷） */
+  function canBook() { return !!(state.user && state.user.canBook); }
+
+  /** 預設分頁：可預約的人進「預約用車」，一般成員進「行事曆」 */
+  function defaultTab() { return canBook() ? 'book' : 'calendar'; }
+
+  /** 檢查分頁是否可用；不可用時改為預設分頁 */
+  function allowedTab(tab) {
+    if (VALID_TABS.indexOf(tab) < 0) return defaultTab();
+    if (tab === 'admin' && !(state.user && state.user.isAdmin)) return defaultTab();
+    if (tab === 'book' && !canBook()) return 'calendar';
+    return tab;
   }
 
   function renderShell() {
@@ -360,10 +386,11 @@
     $('#userBox').hidden = !loggedIn;
     $('#tabbar').hidden = !loggedIn;
     if (!loggedIn) { showView('login'); return; }
-    $('#userName').textContent = state.user.name + (state.user.isAdmin ? '（管理者）' : '');
+    var role = state.user.isAdmin ? '（管理者）' : (state.user.isDriver ? '（駕駛）' : '');
+    $('#userName').textContent = state.user.name + role;
     $('#tabAdmin').hidden = !state.user.isAdmin;
-    if (state.tab === 'admin' && !state.user.isAdmin) state.tab = 'book';
-    switchTab(state.tab);
+    $('#tabBook').hidden = !canBook();
+    switchTab(allowedTab(state.tab));
   }
 
   function switchTab(tab) {
@@ -372,6 +399,7 @@
       b.classList.toggle('active', b.getAttribute('data-tab') === tab);
     });
     showView(tab);
+    if (tab === 'calendar') loadCalendar();
     if (tab === 'mine') loadMine();
     if (tab === 'admin') loadAdmin();
   }
@@ -431,8 +459,7 @@
   function renderRuleHint() {
     var c = state.config;
     if (!c) return;
-    $('#ruleHint').textContent = '可預約 ' + c.maxDaysAhead + ' 天內、單次最長 ' + c.maxHours + ' 小時' +
-      (c.requireApproval ? '；送出後需管理者核准' : '');
+    $('#ruleHint').textContent = '可預約 ' + c.maxDaysAhead + ' 天內、單次最長 ' + c.maxHours + ' 小時；送出即完成預約';
   }
 
   /**
@@ -519,7 +546,7 @@
         passengers: Number(data.passengers)
       })
         .then(function (b) {
-          toast(b.status === '待核准' ? '已送出，等待管理者核准' : '預約成功');
+          toast('預約成功（' + b.plate + '）');
           state.search = null;
           resetVehicleList();
           switchTab('mine');
@@ -533,6 +560,139 @@
   }
 
   /* ============================================================
+   * 行事曆（第三階段 3-1，F2）：所有成員可看；顯示車號＋時段＋駕駛姓名
+   * ============================================================ */
+
+  var fmtMD = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric' });
+  var fmtWD = new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', weekday: 'narrow' });
+
+  /** 台灣時間「今天 00:00」的毫秒值 */
+  function todayStartMs() {
+    return new Date(toLocalInput(new Date()).slice(0, 10) + 'T00:00:00+08:00').getTime();
+  }
+
+  function dayLabel(ms) {
+    var d = new Date(ms);
+    return fmtMD.format(d) + '（' + fmtWD.format(d) + '）';
+  }
+
+  /** 時段在當天的顯示文字：跨日時以「前一天／隔天」的時間表示 */
+  function timeInDay(startIso, endIso, dayMs) {
+    var s = new Date(startIso).getTime(), e = new Date(endIso).getTime();
+    var a = s < dayMs ? '前日 ' + fmtTime.format(new Date(s)) : fmtTime.format(new Date(s));
+    var b = e > dayMs + DAY_MS ? '隔日 ' + fmtTime.format(new Date(e)) : fmtTime.format(new Date(e));
+    return a + '–' + b;
+  }
+
+  function segClass(b) {
+    if (b.overdue) return 'overdue';
+    if (b.status === '已取車') return 'inuse';
+    if (b.status === '已還車') return 'returned';
+    return 'booked';
+  }
+
+  function loadCalendar() {
+    if (state.calFrom === null) state.calFrom = todayStartMs();
+    var tk = state.token;
+    var from = state.calFrom;
+    api('calendar', { from: new Date(from).toISOString(), days: CAL_DAYS })
+      .then(function (data) {
+        if (!isSameSession(tk) || from !== state.calFrom) return; // 已切換週次或登出
+        state.calData = data;
+        renderCalendarVehicles(data.vehicles);
+        renderCalendar();
+      })
+      .catch(handleError);
+  }
+
+  /** 車輛下拉選單（保留目前的選擇） */
+  function renderCalendarVehicles(vehicles) {
+    var sel = $('#calVehicle');
+    var cur = sel.value;
+    sel.innerHTML = '<option value="">全部車輛</option>' + vehicles.map(function (v) {
+      return '<option value="' + esc(v.id) + '">' + esc(v.plate) + (v.status !== '可用' ? '（' + esc(v.status) + '）' : '') + '</option>';
+    }).join('');
+    sel.value = vehicles.some(function (v) { return v.id === cur; }) ? cur : '';
+  }
+
+  function renderCalendar() {
+    var data = state.calData;
+    if (!data) return;
+    var vf = $('#calVehicle').value;
+    var vehicles = data.vehicles.filter(function (v) { return !vf || v.id === vf; });
+    var today = todayStartMs();
+    var html = '';
+
+    if (!vehicles.length) {
+      $('#calBody').innerHTML = '<div class="empty-hint">目前沒有車輛資料</div>';
+      return;
+    }
+
+    for (var i = 0; i < CAL_DAYS; i++) {
+      var day = state.calFrom + i * DAY_MS;
+      var dayEnd = day + DAY_MS;
+      var list = data.bookings.filter(function (b) {
+        return (!vf || b.vehicleId === vf) &&
+          new Date(b.start).getTime() < dayEnd && new Date(b.end).getTime() > day;
+      });
+
+      // 每台車一條 24 小時時間軸
+      var tracks = vehicles.map(function (v) {
+        var segs = list.filter(function (b) { return b.vehicleId === v.id; }).map(function (b) {
+          var s = Math.max(new Date(b.start).getTime(), day), e = Math.min(new Date(b.end).getTime(), dayEnd);
+          var left = (s - day) / DAY_MS * 100, width = Math.max((e - s) / DAY_MS * 100, 1.5);
+          return '<i class="seg ' + segClass(b) + (b.mine ? ' mine' : '') + '" style="left:' + left.toFixed(2) +
+            '%;width:' + width.toFixed(2) + '%" title="' + esc(timeInDay(b.start, b.end, day) + ' ' + b.memberName) + '"></i>';
+        }).join('');
+        return '<div class="cal-row"><span class="cal-plate">' + esc(v.plate) + '</span>' +
+          '<div class="cal-track">' + segs + '</div></div>';
+      }).join('');
+
+      var items = list.map(function (b) {
+        return '<li class="' + (b.mine ? 'mine' : '') + '"><span class="cal-time">' + esc(timeInDay(b.start, b.end, day)) + '</span>' +
+          '<span class="cal-who">' + esc(b.plate) + '・' + esc(b.memberName) + (b.mine ? '（我）' : '') + '</span>' +
+          badge(b.status, b.overdue) + '</li>';
+      }).join('');
+
+      var canBookDay = canBook() && dayEnd > Date.now();
+      html += '<div class="cal-day' + (day === today ? ' today' : '') + '">' +
+        '<div class="cal-date"><b>' + dayLabel(day) + '</b>' + (day === today ? '<span class="badge primary">今天</span>' : '') +
+        (canBookDay ? '<button class="btn small" type="button" data-cal-book="' + day + '">預約這天</button>' : '') + '</div>' +
+        '<div class="cal-axis"><span></span><div><b style="left:25%">6</b><b style="left:50%">12</b><b style="left:75%">18</b></div></div>' +
+        tracks +
+        (items ? '<ul class="cal-list">' + items + '</ul>' : '<p class="cal-free">全天無預約</p>') +
+        '</div>';
+    }
+    $('#calBody').innerHTML = html;
+  }
+
+  function onCalendarClick(e) {
+    var nav = e.target.closest('[data-cal]');
+    if (nav) {
+      var act = nav.getAttribute('data-cal');
+      if (state.calFrom === null) state.calFrom = todayStartMs();
+      state.calFrom = act === 'today' ? todayStartMs() : state.calFrom + (act === 'next' ? 1 : -1) * CAL_DAYS * DAY_MS;
+      loadCalendar();
+      return;
+    }
+    var bk = e.target.closest('[data-cal-book]');
+    if (bk) bookOnDay(Number(bk.getAttribute('data-cal-book')));
+  }
+
+  /** 從行事曆「預約這天」：帶入當天 09:00（今天則為下一個整點）起 2 小時，切到預約分頁 */
+  function bookOnDay(dayMs) {
+    var start = dayMs + 9 * 3600 * 1000;
+    var nextHour = Math.ceil(Date.now() / 3600000) * 3600000;
+    if (start < nextHour) start = nextHour;
+    switchTab('book');
+    resetSearchForm();
+    var f = $('#formSearch');
+    f.start.value = toLocalInput(new Date(start));
+    f.end.value = toLocalInput(new Date(start + 2 * 3600 * 1000));
+    toast('已帶入 ' + dayLabel(dayMs) + '，可調整時段後查詢');
+  }
+
+  /* ============================================================
    * 我的預約
    * ============================================================ */
 
@@ -542,7 +702,7 @@
       '<div class="item-sub">' + fmtRange(b.start, b.end) + '</div>' +
       '<div class="item-sub">' + (showMember ? esc(b.memberName) + '（' + esc(b.memberCode) + '）・' : '') +
       esc(b.purpose) + ' → ' + esc(b.destination) + '・' + esc(b.passengers) + ' 人</div>' +
-      (b.reviewNote ? '<div class="item-sub">審核備註：' + esc(b.reviewNote) + '</div>' : '') +
+      (b.reviewNote ? '<div class="item-sub">備註：' + esc(b.reviewNote) + '</div>' : '') +
       (actionsHtml ? '<div class="item-actions">' + actionsHtml + '</div>' : '') +
       '</div>';
   }
@@ -555,7 +715,7 @@
 
   function myActions(b) {
     var a = [];
-    if (b.status === '已核准') {
+    if (isBooked(b.status)) {
       var from = pickupFrom(b);
       if (Date.now() >= from.getTime()) {
         a.push('<button class="btn ok small" data-act="pickup">取車登記</button>');
@@ -565,7 +725,7 @@
       }
     }
     if (b.status === '已取車') a.push('<button class="btn primary small" data-act="return">還車登記</button>');
-    if (b.status === '待核准' || b.status === '已核准') a.push('<button class="btn danger small" data-act="cancel">取消預約</button>');
+    if (isBooked(b.status) || b.status === '待核准') a.push('<button class="btn danger small" data-act="cancel">取消預約</button>');
     return a.join('');
   }
 
@@ -630,21 +790,16 @@
     Promise.all([api('adminBookings'), api('adminVehicles')]).then(function (res) {
       if (!isSameSession(tk)) return;
       var bookings = res[0], vehicles = res[1];
-      var pending = bookings.filter(function (b) { return b.status === '待核准'; });
+      // 第三階段 3-1：已取消審核，移除「待核准」區塊；舊資料的「待核准」列在近期預約，可取消
       var inUse = bookings.filter(function (b) { return b.status === '已取車'; })
         .sort(function (a, b) { return (b.overdue ? 1 : 0) - (a.overdue ? 1 : 0); });
-      var recent = bookings.filter(function (b) { return b.status !== '待核准' && b.status !== '已取車'; });
+      var recent = bookings.filter(function (b) { return b.status !== '已取車'; });
 
-      $('#adminPending').innerHTML = pending.map(function (b) {
-        return bookingCard(b,
-          '<button class="btn ok small" data-act="approve">核准</button>' +
-          '<button class="btn danger small" data-act="reject">駁回</button>', true);
-      }).join('');
       $('#adminInUse').innerHTML = inUse.map(function (b) {
         return bookingCard(b, '<button class="btn small" data-act="return">代為還車</button>', true);
       }).join('');
       $('#adminRecent').innerHTML = recent.map(function (b) {
-        var act = b.status === '已核准' ? '<button class="btn danger small" data-act="cancel">取消</button>' : '';
+        var act = (isBooked(b.status) || b.status === '待核准') ? '<button class="btn danger small" data-act="cancel">取消</button>' : '';
         return bookingCard(b, act, true);
       }).join('');
 
@@ -671,24 +826,7 @@
     var id = btn.closest('[data-booking]').getAttribute('data-booking');
     var b = ($('#view-admin')._bookings || []).filter(function (x) { return x.id === id; })[0];
     if (!b) return;
-    var act = btn.getAttribute('data-act');
-
-    if (act === 'approve' || act === 'reject') {
-      var approve = act === 'approve';
-      var body = '<div class="summary"><b>' + esc(b.plate) + '</b>・' + esc(b.memberName) + '<br>' +
-        fmtRange(b.start, b.end) + '<br>' + esc(b.purpose) + ' → ' + esc(b.destination) + '</div>' +
-        '<label>審核備註' + (approve ? '（選填）' : '（請說明駁回原因）') +
-        '<input name="note" maxlength="200"' + (approve ? '' : ' required') + '></label>';
-      openDialog(approve ? '核准預約' : '駁回預約', body, approve ? '核准' : '駁回', approve ? 'ok' : 'danger')
-        .then(function (d) {
-          if (!d) return;
-          api(approve ? 'approveBooking' : 'rejectBooking', { bookingId: b.id, note: d.note })
-            .then(function () { toast(approve ? '已核准' : '已駁回'); loadAdmin(); })
-            .catch(handleError);
-        });
-      return;
-    }
-    doBookingAction(act, b, loadAdmin);
+    doBookingAction(btn.getAttribute('data-act'), b, loadAdmin);
   }
 
   function onVehicleStatusChange(e) {
@@ -704,6 +842,13 @@
    * 啟動
    * ============================================================ */
 
+  /** 讀取網址的 ?tab=；不合法或沒有時回傳 null */
+  function readTabParam() {
+    var t = null;
+    try { t = new URLSearchParams(location.search).get('tab'); } catch (e) { /* 舊瀏覽器忽略 */ }
+    return VALID_TABS.indexOf(t) >= 0 ? t : null;
+  }
+
   function init() {
     if (CFG.APP_NAME) {
       document.title = CFG.APP_NAME;
@@ -715,6 +860,10 @@
     try { state.user = JSON.parse(storageGet(USER_KEY) || 'null'); } catch (e) { state.user = null; }
     if (!state.token || !state.user) setSession(null, null);
 
+    // 指定開啟的分頁（之後 LINE 圖文選單的各按鈕用 ?tab=book／calendar／mine 開啟）
+    var qTab = readTabParam();
+    state.tab = qTab;
+
     // 事件綁定
     $('#formLogin').addEventListener('submit', onLogin);
     $('#formSearch').addEventListener('submit', onSearch);
@@ -723,12 +872,15 @@
     $('#myList').addEventListener('click', onMyAction);
     $('#view-admin').addEventListener('click', onAdminAction);
     $('#view-admin').addEventListener('change', onVehicleStatusChange);
+    $('#view-calendar').addEventListener('click', onCalendarClick);
+    $('#calVehicle').addEventListener('change', renderCalendar);
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { switchTab(b.getAttribute('data-tab')); });
     });
     document.querySelectorAll('[data-refresh]').forEach(function (b) {
       b.addEventListener('click', function () {
-        if (b.getAttribute('data-refresh') === 'mine') loadMine(); else loadAdmin();
+        var r = b.getAttribute('data-refresh');
+        if (r === 'mine') loadMine(); else if (r === 'calendar') loadCalendar(); else loadAdmin();
       });
     });
 
@@ -744,6 +896,10 @@
     api('config').then(function (c) { state.config = c; renderRuleHint(); }).catch(function () { /* 不影響使用 */ });
 
     initLine().then(function () {
+      // LIFF 會先把參數放在 liff.state，init 之後才轉回 ?tab=…，所以這裡再讀一次
+      var t2 = readTabParam();
+      if (t2 && t2 !== qTab) state.tab = t2;
+
       // 已登入：向後端確認身分是否仍有效（角色可能已被調整）
       if (state.token) {
         api('me').then(function (u) {
