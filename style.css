@@ -238,8 +238,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .cal-free { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 
 /* ---------- 用車需求（第三階段 3-3） ---------- */
-.req-notify { padding: 12px 14px; }
-.req-notify .hint { margin: 4px 0 0; }
+h3.first { margin-top: 4px; }
+.list[data-empty]:empty::after { content: attr(data-empty); }
+label.check.req-notify { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 .req-form summary {
   cursor: pointer; font-weight: 700; font-size: 16px; color: var(--primary);
   list-style: none; display: flex; align-items: center; justify-content: space-between;

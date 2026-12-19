@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.12';
+  var APP_VERSION = '3.3.13';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -269,7 +269,7 @@
     my.innerHTML = '';
 
     $('#view-admin')._bookings = [];
-    $('#view-request')._requests = [];
+    state.reqList = [];
     ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody', '#reqOpen', '#reqMine', '#reqAll'].forEach(function (sel) {
       $(sel).innerHTML = '';
     });
@@ -426,7 +426,9 @@
   function allowedTab(tab) {
     if (VALID_TABS.indexOf(tab) < 0) return defaultTab();
     if (tab === 'admin' && !(state.user && state.user.isAdmin)) return defaultTab();
-    // 第三階段 3-3：一般成員也能進「預約用車」，畫面相同，最後按「請求駕駛」
+    // 第三階段 3-3：「用車需求」只有授權駕駛有；其他人（例如需求者點 LINE 通知裡的連結）改到「我的預約」看自己的需求
+    if (tab === 'request' && !(state.user && state.user.isDriver)) return 'mine';
+    // 一般成員也能進「預約用車」，畫面相同，最後按「請求駕駛」
     return tab;
   }
 
@@ -455,8 +457,10 @@
     var role = state.user.isAdmin ? '（管理者）' : (state.user.isDriver ? '（駕駛）' : '');
     $('#userName').textContent = state.user.name + role;
     $('#tabAdmin').hidden = !state.user.isAdmin;
+    $('#tabRequest').hidden = !state.user.isDriver; // 第三階段 3-3：只有授權駕駛回覆用車需求
     // 第三階段 3-3：「預約用車」所有人都看得到；一般成員顯示「需要駕駛」說明
     $('#bookMemberHint').hidden = canBook();
+    $('#myList').hidden = !canBook(); // 一般成員不能直接預約，「我的預約」只顯示用車需求
     renderRuleHint();
     switchTab(allowedTab(state.tab));
   }
@@ -469,9 +473,10 @@
     });
     showView(tab);
     if (tab === 'calendar') loadCalendar();
+    // 第三階段 3-3：「用車需求」＝駕駛回覆；「我的預約」含自己提出的需求；「管理頁」含全部需求
     if (tab === 'request') loadRequests();
-    if (tab === 'mine') loadMine();
-    if (tab === 'admin') loadAdmin();
+    if (tab === 'mine') { loadMine(); loadRequests(); }
+    if (tab === 'admin') { loadAdmin(); loadRequests(); }
   }
 
   /* ============================================================
@@ -632,7 +637,7 @@
           state.search = null;
           resetVehicleList();
           userNavigated = true;
-          switchTab('request');
+          switchTab('mine');
         }).catch(function (err) {
           handleError(err);
           if (err.code === 'CONFLICT') $('#formSearch').requestSubmit();
@@ -1463,11 +1468,9 @@
   }
 
   function renderRequests(data) {
-    var view = $('#view-request');
-    view._requests = [].concat(data.open || [], data.mine || [], data.all || [], data.target ? [data.target] : []);
+    state.reqList = [].concat(data.open || [], data.mine || [], data.all || [], data.target ? [data.target] : []);
 
-    // 駕駛區塊：等待接單＋LINE 通知開關
-    $('#reqDriverBox').hidden = !data.canAccept;
+    // 駕駛的「用車需求」分頁：等待接單＋LINE 通知開關
     $('#reqNotify').checked = !!data.notifyOn;
     $('#reqOpen').innerHTML = (data.open || []).map(function (r) {
       return requestCard(r, '<button class="btn ok small" data-req-act="accept">同意接單</button>' +
@@ -1475,7 +1478,7 @@
     }).join('');
 
     // 我提出的需求：一般成員一定顯示；駕駛沒有提出過就整段隱藏
-    $('#reqMineBox').hidden = !!data.canAccept && !(data.mine || []).length;
+    $('#reqMineBox').hidden = canBook() && !(data.mine || []).length;
     $('#reqMine').innerHTML = (data.mine || []).map(function (r) {
       return requestCard(r, canCancelRequest(r) ? '<button class="btn danger small" data-req-act="cancel">取消需求</button>' : '', false);
     }).join('');
@@ -1487,7 +1490,7 @@
   }
 
   function findRequest(id) {
-    return ($('#view-request')._requests || []).filter(function (r) { return r.id === id; })[0];
+    return (state.reqList || []).filter(function (r) { return r.id === id; })[0];
   }
 
   /** 從 LINE 按鈕開啟：自動打開「接單／婉拒」確認視窗（只處理一次） */
@@ -1729,7 +1732,9 @@
     $('#tripBody').addEventListener('change', onTripChange);
     $('#tripBody').addEventListener('submit', onTripSubmit);
     $('#calVehicle').addEventListener('change', renderCalendar);
-    $('#view-request').addEventListener('click', onRequestAction);   // 第三階段 3-3
+    $('#view-request').addEventListener('click', onRequestAction); // 第三階段 3-3：需求按鈕（data-req-act）
+    $('#view-mine').addEventListener('click', onRequestAction);
+    $('#view-admin').addEventListener('click', onRequestAction);
     $('#reqNotify').addEventListener('change', onRequestNotifyChange);
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { userNavigated = true; switchTab(b.getAttribute('data-tab')); });
@@ -1737,8 +1742,10 @@
     document.querySelectorAll('[data-refresh]').forEach(function (b) {
       b.addEventListener('click', function () {
         var r = b.getAttribute('data-refresh');
-        if (r === 'mine') loadMine(); else if (r === 'calendar') loadCalendar();
-        else if (r === 'request') loadRequests(); else loadAdmin();
+        if (r === 'mine') { loadMine(); loadRequests(); }
+        else if (r === 'request') loadRequests();
+        else if (r === 'calendar') loadCalendar();
+        else { loadAdmin(); loadRequests(); }
       });
     });
 

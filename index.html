@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
 
 </head>
 <body>
@@ -111,43 +111,30 @@
       <div id="calBody"></div>
     </section>
 
-    <!-- ========== 用車需求（第三階段 3-3：要車但沒有駕駛 → 駕駛接單） ========== -->
+    <!-- ========== 用車需求（第三階段 3-3：只有授權駕駛有這個分頁，進來回覆同意／婉拒） ========== -->
     <section id="view-request" class="view" hidden>
       <div class="section-head">
         <h2>用車需求</h2>
         <button class="btn small" type="button" data-refresh="request">重新整理</button>
       </div>
-
-      <!-- 授權駕駛：等待接單的需求＋LINE 通知開關 -->
-      <div id="reqDriverBox" hidden>
-        <div class="card req-notify">
-          <label class="check"><input type="checkbox" id="reqNotify"> 有新需求時用 LINE 通知我</label>
-          <p class="hint">關閉後不會收到推播，但仍可在這裡看到需求並接單。</p>
-        </div>
-        <h3>等待接單</h3>
-        <div id="reqOpen" class="list"></div>
-      </div>
-
-      <!-- 我提出的需求（一般成員從「預約用車」按「請求駕駛」產生） -->
-      <div id="reqMineBox">
-        <h3>我提出的需求</h3>
-        <div id="reqMine" class="list"></div>
-        <p class="hint">要用車請到「預約用車」選時段和車輛，最後按「請求駕駛」。</p>
-      </div>
-
-      <!-- 管理者：全部需求（可代為取消） -->
-      <div id="reqAdminBox" hidden>
-        <h3>全部需求（管理者）</h3>
-        <div id="reqAll" class="list"></div>
-      </div>
+      <p class="hint">有人需要駕駛載，請回覆「同意接單」或「婉拒」。車已由需求者選好。</p>
+      <div id="reqOpen" class="list" data-empty="目前沒有需要駕駛的需求"></div>
+      <label class="check req-notify"><input type="checkbox" id="reqNotify"> 有新需求時用 LINE 通知我</label>
     </section>
 
-    <!-- ========== 我的預約 ========== -->
+    <!-- ========== 我的預約（一般成員：自己的用車需求；駕駛：自己的預約） ========== -->
     <section id="view-mine" class="view" hidden>
       <div class="section-head">
         <h2>我的預約</h2>
         <button class="btn small" type="button" data-refresh="mine">重新整理</button>
       </div>
+
+      <!-- 一般成員從「預約用車」按「請求駕駛」產生的需求；駕駛沒有提出過就隱藏 -->
+      <div id="reqMineBox" hidden>
+        <div id="reqMine" class="list"></div>
+        <p class="hint">要用車請到「預約用車」選時段和車輛，最後按「請求駕駛」。</p>
+      </div>
+
       <div id="myList" class="list"></div>
     </section>
 
@@ -161,6 +148,11 @@
       <div id="adminInUse" class="list"></div>
       <h3>近期預約</h3>
       <div id="adminRecent" class="list"></div>
+      <!-- 第三階段 3-3：全部用車需求（可代為取消） -->
+      <div id="reqAdminBox" hidden>
+        <h3>用車需求</h3>
+        <div id="reqAll" class="list"></div>
+      </div>
       <h3>車輛狀態</h3>
       <div id="adminVehicles" class="list"></div>
       <p class="hint">志工名冊、預約規則、行車紀錄報表請直接開啟 Google 試算表維護與匯出。</p>
@@ -185,7 +177,7 @@
   <nav id="tabbar" class="tabbar" hidden>
     <button type="button" data-tab="book" id="tabBook" class="active">預約用車</button>
     <button type="button" data-tab="calendar">行事曆</button>
-    <button type="button" data-tab="request">用車需求</button>
+    <button type="button" data-tab="request" id="tabRequest" hidden>用車需求</button>
     <button type="button" data-tab="mine">我的預約</button>
     <button type="button" data-tab="admin" id="tabAdmin" hidden>管理頁</button>
   </nav>
@@ -206,7 +198,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=12"></script>
-  <script src="app.js?v=12"></script>
+  <script src="config.js?v=13"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
