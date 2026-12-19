@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.11';
+  var APP_VERSION = '3.3.12';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -30,13 +30,14 @@
     calMonth: null,    // 月曆模式的年月 { y, m（0～11） }
     calKey: null,      // 最近一次查詢的範圍（避免慢回應覆蓋新畫面）
     calShown: null,    // 目前畫面上資料的範圍 { from, days }
-    calData: null      // 行事曆最近一次查詢結果
+    calData: null,     // 行事曆最近一次查詢結果
+    deepLink: null     // 第三階段 3-3：從 LINE 需求推播按鈕開啟 { rid, act: 'accept'|'decline'|'' }
   };
 
   var userNavigated = false; // 使用者是否已自己點過分頁／首頁（啟動時的身分確認不覆蓋使用者的選擇）
   var CAL_DAYS = 7;
   var DAY_MS = 24 * 3600 * 1000;
-  var VALID_TABS = ['book', 'calendar', 'mine', 'admin'];
+  var VALID_TABS = ['book', 'calendar', 'request', 'mine', 'admin'];
 
   /* ============================================================
    * 小工具
@@ -95,7 +96,8 @@
     // 顏色與行事曆時間軸一致：已預約＝藍、已取車（使用中）＝綠
     '已預約': 'primary', '待核准': 'warn', '已核准': 'primary', '已取車': 'ok',
     '已還車': '', '已取消': '', '已駁回': 'danger',
-    '可用': 'ok', '停用': 'danger', '保養中': 'warn'
+    '可用': 'ok', '停用': 'danger', '保養中': 'warn',
+    '待接單': 'warn', '已接單': 'ok', '已過期': '' // 第三階段 3-3：用車需求
   };
   function badge(status, overdue) {
     if (overdue) return '<span class="badge danger">逾時未還</span>';
@@ -126,7 +128,8 @@
   var LOGIN_ACTIONS = ['login', 'lineLogin', 'lineBind'];
   /** 會寫入資料的動作（逾時時提示先確認，避免重複送出） */
   var WRITE_ACTIONS = ['createBooking', 'cancelBooking', 'pickup', 'returnVehicle',
-    'setVehicleStatus', 'lineBind'];
+    'setVehicleStatus', 'lineBind',
+    'createRequest', 'acceptRequest', 'declineRequest', 'cancelRequest', 'setRequestNotify'];
   var API_TIMEOUT_MS = 20000;
 
   /**
@@ -266,9 +269,11 @@
     my.innerHTML = '';
 
     $('#view-admin')._bookings = [];
-    ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody'].forEach(function (sel) {
+    $('#view-request')._requests = [];
+    ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody', '#reqOpen', '#reqMine', '#reqAll'].forEach(function (sel) {
       $(sel).innerHTML = '';
     });
+    state.deepLink = null;
     state.calMode = 'week';
     state.calFrom = null;
     state.calMonth = null;
@@ -406,7 +411,7 @@
    * ============================================================ */
 
   function showView(name) {
-    ['login', 'book', 'calendar', 'mine', 'admin', 'trip'].forEach(function (v) {
+    ['login', 'book', 'calendar', 'request', 'mine', 'admin', 'trip'].forEach(function (v) {
       $('#view-' + v).hidden = v !== name;
     });
   }
@@ -421,7 +426,7 @@
   function allowedTab(tab) {
     if (VALID_TABS.indexOf(tab) < 0) return defaultTab();
     if (tab === 'admin' && !(state.user && state.user.isAdmin)) return defaultTab();
-    if (tab === 'book' && !canBook()) return 'calendar';
+    // 第三階段 3-3：一般成員也能進「預約用車」，畫面相同，最後按「請求駕駛」
     return tab;
   }
 
@@ -450,7 +455,9 @@
     var role = state.user.isAdmin ? '（管理者）' : (state.user.isDriver ? '（駕駛）' : '');
     $('#userName').textContent = state.user.name + role;
     $('#tabAdmin').hidden = !state.user.isAdmin;
-    $('#tabBook').hidden = !canBook();
+    // 第三階段 3-3：「預約用車」所有人都看得到；一般成員顯示「需要駕駛」說明
+    $('#bookMemberHint').hidden = canBook();
+    renderRuleHint();
     switchTab(allowedTab(state.tab));
   }
 
@@ -462,6 +469,7 @@
     });
     showView(tab);
     if (tab === 'calendar') loadCalendar();
+    if (tab === 'request') loadRequests();
     if (tab === 'mine') loadMine();
     if (tab === 'admin') loadAdmin();
   }
@@ -524,7 +532,8 @@
     // maxHours 為 0＝不限時數，就不顯示「單次最長」
     var days = c.maxDaysAhead >= 365 && c.maxDaysAhead % 365 === 0 ? (c.maxDaysAhead / 365) + ' 年' : c.maxDaysAhead + ' 天';
     $('#ruleHint').textContent = '可預約 ' + days + '內' +
-      (c.maxHours > 0 ? '、單次最長 ' + c.maxHours + ' 小時' : '') + '；送出即完成預約';
+      (c.maxHours > 0 ? '、單次最長 ' + c.maxHours + ' 小時' : '') +
+      (state.user && !canBook() ? '；選好車後按「請求駕駛」' : '；送出即完成預約');
   }
 
   /**
@@ -593,12 +602,44 @@
     var v = ($('#vehicleList')._vehicles || []).filter(function (x) { return x.id === el.getAttribute('data-vehicle'); })[0];
     if (!v || !state.search) return;
 
+    // 第三階段 3-3：沒有駕駛授權的成員 → 同一個畫面，最後改成「請求駕駛」（建立用車需求，通知授權駕駛）
+    var asRequest = !canBook();
     var body =
+      (asRequest ? '<p class="bind-hint">您為一般帳號，需請求駕駛</p>' : '') +
       '<div class="summary"><b>' + esc(v.plate) + '</b> ' + esc(v.model) + '<br>' +
       fmtRange(state.search.start, state.search.end) + '</div>' +
       '<label>事由<input name="purpose" required maxlength="200" placeholder="例：送物資至○○據點"></label>' +
       '<label>目的地<input name="destination" required maxlength="200"></label>' +
-      '<label>乘車人數<input name="passengers" type="number" required min="1" max="' + (v.seats || 60) + '" value="1" inputmode="numeric"></label>';
+      '<label>乘車人數<input name="passengers" type="number" required min="1" max="' + (v.seats || 60) + '" value="1" inputmode="numeric"></label>' +
+      (asRequest
+        ? '<label>聯絡方式（選填）<input name="contact" maxlength="100" placeholder="例：0912-345-678 或 LINE 名稱"></label>' +
+          '<p class="hint">送出後系統會 LINE 通知並為您匹配授權駕駛，有人接單會再通知您；等待期間這台車會先幫您保留。聯絡方式只有駕駛與管理者看得到。</p>'
+        : '');
+
+    if (asRequest) {
+      openDialog('請求駕駛', body, '請求駕駛').then(function (data) {
+        if (!data) return;
+        api('createRequest', {
+          vehicleId: v.id,
+          start: state.search.start,
+          end: state.search.end,
+          purpose: data.purpose,
+          destination: data.destination,
+          passengers: Number(data.passengers),
+          contact: data.contact || ''
+        }).then(function (res) {
+          toast(res.pushed > 0 ? '已送出，LINE 通知了 ' + res.pushed + ' 位駕駛' : '已送出；目前沒有駕駛收到 LINE 通知，管理者會協助找駕駛');
+          state.search = null;
+          resetVehicleList();
+          userNavigated = true;
+          switchTab('request');
+        }).catch(function (err) {
+          handleError(err);
+          if (err.code === 'CONFLICT') $('#formSearch').requestSubmit();
+        });
+      });
+      return;
+    }
 
     openDialog('確認預約', body, '送出預約').then(function (data) {
       if (!data) return;
@@ -661,6 +702,7 @@
     if (b.overdue) return 'overdue';
     if (b.status === '已取車') return 'inuse';
     if (b.status === '已還車') return 'returned';
+    if (b.status === '待接單') return 'pending'; // 第三階段 3-3：用車需求已選車、等駕駛
     return 'booked';
   }
 
@@ -748,7 +790,7 @@
     return state.calData.bookings.filter(function (b) {
       return (!vf || b.vehicleId === vf) &&
         new Date(b.start).getTime() < dayEnd && new Date(b.end).getTime() > day;
-    });
+    }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }); // 依起始時間（待接單需求混在預約裡）
   }
 
   function renderCalendar() {
@@ -819,10 +861,13 @@
           badge(b.status, b.overdue) + '</li>';
       }).join('');
 
-      var canBookDay = canBook() && dayEnd > Date.now();
+      // 授權駕駛：「預約這天」；一般成員：「這天要用車」（同一個預約畫面，最後按「請求駕駛」）
+      var dayBtn = dayEnd > Date.now()
+        ? '<button class="btn small" type="button" data-cal-book="' + day + '">' + (canBook() ? '預約這天' : '這天要用車') + '</button>'
+        : '';
       html += '<div class="cal-day' + (day === today ? ' today' : '') + '">' +
         '<div class="cal-date"><b>' + dayLabel(day) + '</b>' + (day === today ? '<span class="badge primary">今天</span>' : '') +
-        (canBookDay ? '<button class="btn small" type="button" data-cal-book="' + day + '">預約這天</button>' : '') + '</div>' +
+        dayBtn + '</div>' +
         '<div class="cal-axis"><span></span><div><b style="left:25%">6</b><b style="left:50%">12</b><b style="left:75%">18</b></div></div>' +
         tracks +
         (items ? '<ul class="cal-list">' + items + '</ul>' : '<p class="cal-free">全天無預約</p>') +
@@ -1375,6 +1420,177 @@
   }
 
   /* ============================================================
+   * 用車需求（第三階段 3-3，F3）：要車但沒有駕駛 → 駕駛接單
+   *   需求者（沒有駕駛授權）：在「預約用車」用同一個畫面選時段、選車，最後按「請求駕駛」（onVehicleClick）；
+   *                          這裡看自己的需求狀態、取消
+   *   授權駕駛：看等待接單的需求，只回覆「同意接單／婉拒」（車已由需求者選好）、切換「LINE 通知」
+   *   管理者：看全部需求、代為取消
+   *   從 LINE 推播按鈕開啟：?tab=request&rid=需求ID&act=accept|decline → 自動打開確認視窗
+   * ============================================================ */
+
+  /** 需求卡片 */
+  function requestCard(r, actionsHtml, showRequester) {
+    var lines = [];
+    lines.push('<div class="item-sub">' + fmtRange(r.start, r.end) + (r.plate ? '・車輛 ' + esc(r.plate) : '') + '</div>');
+    lines.push('<div class="item-sub">' + (showRequester ? '需求者：' + esc(r.requesterName) + '・' : '') +
+      esc(r.purpose) + '・' + esc(r.passengers) + ' 人</div>');
+    if (r.contact) lines.push('<div class="item-sub">聯絡：' + esc(r.contact) + '</div>');
+    if (r.status === '已接單') lines.push('<div class="item-sub req-taken">駕駛：' + esc(r.driverName) + '</div>');
+    if (r.status === '待接單' && r.mine) {
+      lines.push('<div class="item-sub">' + (r.pushed ? '已 LINE 通知 ' + r.pushed + ' 位駕駛，等待接單' : '等待駕駛接單') + '</div>');
+    }
+    if (r.declinedByMe && r.status === '待接單') lines.push('<div class="item-sub">（您已婉拒過，仍可改為接單）</div>');
+    if (r.note) lines.push('<div class="item-sub">備註：' + esc(r.note) + '</div>');
+    return '<div class="item" data-request="' + esc(r.id) + '">' +
+      '<div class="item-head"><span class="item-title">' + esc(r.destination) + '</span>' + badge(r.status) + '</div>' +
+      lines.join('') +
+      (actionsHtml ? '<div class="item-actions">' + actionsHtml + '</div>' : '') + '</div>';
+  }
+
+  function canCancelRequest(r) { return r.status === '待接單' || r.status === '已接單'; }
+
+  function loadRequests() {
+    var tk = state.token;
+    var params = state.deepLink && state.deepLink.rid ? { requestId: state.deepLink.rid } : {};
+    return api('requests', params).then(function (data) {
+      if (!isSameSession(tk)) return;
+      renderRequests(data);
+      handleRequestDeepLink(data);
+    }).catch(function (err) {
+      state.deepLink = null;
+      handleError(err);
+    });
+  }
+
+  function renderRequests(data) {
+    var view = $('#view-request');
+    view._requests = [].concat(data.open || [], data.mine || [], data.all || [], data.target ? [data.target] : []);
+
+    // 駕駛區塊：等待接單＋LINE 通知開關
+    $('#reqDriverBox').hidden = !data.canAccept;
+    $('#reqNotify').checked = !!data.notifyOn;
+    $('#reqOpen').innerHTML = (data.open || []).map(function (r) {
+      return requestCard(r, '<button class="btn ok small" data-req-act="accept">同意接單</button>' +
+        (r.declinedByMe ? '' : '<button class="btn small" data-req-act="decline">婉拒</button>'), true);
+    }).join('');
+
+    // 我提出的需求：一般成員一定顯示；駕駛沒有提出過就整段隱藏
+    $('#reqMineBox').hidden = !!data.canAccept && !(data.mine || []).length;
+    $('#reqMine').innerHTML = (data.mine || []).map(function (r) {
+      return requestCard(r, canCancelRequest(r) ? '<button class="btn danger small" data-req-act="cancel">取消需求</button>' : '', false);
+    }).join('');
+
+    $('#reqAdminBox').hidden = !(state.user && state.user.isAdmin);
+    $('#reqAll').innerHTML = (data.all || []).map(function (r) {
+      return requestCard(r, canCancelRequest(r) ? '<button class="btn danger small" data-req-act="adminCancel">取消</button>' : '', true);
+    }).join('');
+  }
+
+  function findRequest(id) {
+    return ($('#view-request')._requests || []).filter(function (r) { return r.id === id; })[0];
+  }
+
+  /** 從 LINE 按鈕開啟：自動打開「接單／婉拒」確認視窗（只處理一次） */
+  function handleRequestDeepLink(data) {
+    var link = state.deepLink;
+    if (!link) return;
+    state.deepLink = null;
+    var r = data.target;
+    if (!r) return;
+    var el = document.querySelector('[data-request="' + r.id.replace(/"/g, '') + '"]');
+    if (el) { el.classList.add('flash'); el.scrollIntoView({ block: 'center' }); }
+    if (r.status !== '待接單') {
+      var msg = r.status === '已接單'
+        ? (r.driverCode === state.user.code ? '這筆需求是您接的，請到「我的預約」查看' : '已有人接單（駕駛：' + r.driverName + '），謝謝您')
+        : '這筆需求' + r.status + '，不需要處理';
+      toast(msg, r.status !== '已接單' || r.driverCode !== state.user.code);
+      return;
+    }
+    if (!data.canAccept) return; // 需求者本人從通知連結開啟：只顯示清單
+    if (link.act === 'accept') acceptRequest(r);
+    else if (link.act === 'decline') declineRequest(r);
+  }
+
+  function requestSummary(r) {
+    return '<div class="summary"><b>' + esc(r.destination) + '</b><br>' + fmtRange(r.start, r.end) + '<br>' +
+      (r.plate ? '車輛：' + esc(r.plate) + '<br>' : '') +
+      '需求者：' + esc(r.requesterName) + '・' + esc(r.passengers) + ' 人<br>事由：' + esc(r.purpose) +
+      (r.contact ? '<br>聯絡：' + esc(r.contact) : '') + '</div>';
+  }
+
+  /** 同意接單：確認需求內容（車已由需求者選好）→ 送出（後端在鎖內確認還沒被別人接走） */
+  function acceptRequest(r) {
+    var body = requestSummary(r) +
+      '<p class="hint">按「確定接單」後，會用需求者選的車建立一筆以您為駕駛的預約，並 LINE 通知需求者。</p>';
+    openDialog('同意接單', body, '確定接單', 'ok').then(function (d) {
+      if (!d) return;
+      return api('acceptRequest', { requestId: r.id }).then(function (res) {
+        toast('接單成功：' + res.booking.plate + '，已加到「我的預約」');
+        userNavigated = true;
+        switchTab('mine');
+      });
+    }).catch(function (err) {
+      handleError(err);
+      if (err.code === 'CONFLICT') loadRequests(); // 被別人接走或車被占用：重新整理清單
+    });
+  }
+
+  function declineRequest(r) {
+    openDialog('婉拒這筆需求', requestSummary(r) + '<p class="hint">婉拒不會通知任何人，只是記錄；之後改變主意仍可接單。</p>',
+      '婉拒').then(function (d) {
+      if (!d) return;
+      api('declineRequest', { requestId: r.id }).then(function () {
+        toast('已婉拒，謝謝回覆');
+        loadRequests();
+      }).catch(handleError);
+    });
+  }
+
+  function cancelRequest(r, byAdmin) {
+    var taken = r.status === '已接單';
+    var body = requestSummary(r) +
+      (taken ? '<p class="hint">已由 ' + esc(r.driverName) + ' 接單；取消後對應的預約會一併取消，並 LINE 通知駕駛。</p>' : '') +
+      (byAdmin && !r.mine ? '<label>取消原因（會通知需求者）<input name="reason" required maxlength="200"></label>' : '<p>確定要取消這筆需求嗎？</p>');
+    openDialog('取消用車需求', body, '確定取消', 'danger').then(function (d) {
+      if (!d) return;
+      api('cancelRequest', { requestId: r.id, reason: d.reason || '' }).then(function () {
+        toast('已取消');
+        loadRequests();
+      }).catch(handleError);
+    });
+  }
+
+  function onRequestAction(e) {
+    var btn = e.target.closest('[data-req-act]');
+    if (!btn) return;
+    var r = findRequest(btn.closest('[data-request]').getAttribute('data-request'));
+    if (!r) return;
+    var act = btn.getAttribute('data-req-act');
+    if (act === 'accept') acceptRequest(r);
+    if (act === 'decline') declineRequest(r);
+    if (act === 'cancel') cancelRequest(r, false);
+    if (act === 'adminCancel') cancelRequest(r, true);
+  }
+
+  function onRequestNotifyChange(e) {
+    var on = e.target.checked;
+    api('setRequestNotify', { on: on }).then(function () {
+      toast(on ? '已開啟：有新需求會用 LINE 通知您' : '已關閉 LINE 通知；仍可在這裡查看需求');
+    }).catch(function (err) { e.target.checked = !on; handleError(err); });
+  }
+
+  /** 讀取 LINE 推播按鈕帶來的參數（rid、act）；沒有時回傳 null */
+  function readRequestLink() {
+    try {
+      var p = new URLSearchParams(location.search);
+      var rid = p.get('rid');
+      if (!rid || !/^[\w-]{1,40}$/.test(rid)) return null;
+      var act = p.get('act');
+      return { rid: rid, act: act === 'accept' || act === 'decline' ? act : '' };
+    } catch (e) { return null; }
+  }
+
+  /* ============================================================
    * 管理頁
    * ============================================================ */
 
@@ -1454,7 +1670,7 @@
 
   var FEEDBACK_TYPES = ['問題回報', '功能建議', '其他'];
   var FEEDBACK_MAX_LEN = 500;
-  var TAB_LABELS = { book: '預約用車', calendar: '行事曆', mine: '我的預約', admin: '管理頁' };
+  var TAB_LABELS = { book: '預約用車', calendar: '行事曆', request: '用車需求', mine: '我的預約', admin: '管理頁' };
 
   function openFeedback() {
     var body =
@@ -1495,6 +1711,7 @@
     // 指定開啟的分頁（之後 LINE 圖文選單的各按鈕用 ?tab=book／calendar／mine 開啟）
     var qTab = readTabParam();
     state.tab = qTab;
+    state.deepLink = readRequestLink(); // 第三階段 3-3：LINE 需求推播的「同意接單／婉拒」按鈕
 
     // 事件綁定
     $('#formLogin').addEventListener('submit', onLogin);
@@ -1512,13 +1729,16 @@
     $('#tripBody').addEventListener('change', onTripChange);
     $('#tripBody').addEventListener('submit', onTripSubmit);
     $('#calVehicle').addEventListener('change', renderCalendar);
+    $('#view-request').addEventListener('click', onRequestAction);   // 第三階段 3-3
+    $('#reqNotify').addEventListener('change', onRequestNotifyChange);
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.addEventListener('click', function () { userNavigated = true; switchTab(b.getAttribute('data-tab')); });
     });
     document.querySelectorAll('[data-refresh]').forEach(function (b) {
       b.addEventListener('click', function () {
         var r = b.getAttribute('data-refresh');
-        if (r === 'mine') loadMine(); else if (r === 'calendar') loadCalendar(); else loadAdmin();
+        if (r === 'mine') loadMine(); else if (r === 'calendar') loadCalendar();
+        else if (r === 'request') loadRequests(); else loadAdmin();
       });
     });
 
@@ -1538,6 +1758,7 @@
       // LIFF 會先把參數放在 liff.state，init 之後才轉回 ?tab=…，所以這裡再讀一次
       var t2 = readTabParam();
       if (t2 && t2 !== qTab) state.tab = t2;
+      if (!state.deepLink) state.deepLink = readRequestLink();
       var wantTab = t2 || qTab; // 網址指定的分頁（沒有＝依身分的預設分頁）
 
       // 已登入：向後端確認身分是否仍有效（角色可能已被調整）

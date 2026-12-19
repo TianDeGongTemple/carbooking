@@ -224,6 +224,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .seg.inuse { background: var(--ok); }
 .seg.returned { background: #a9b1c0; }
 .seg.overdue { background: var(--danger); }
+/* 第三階段 3-3：待接單的用車需求（橘色斜紋，和正式預約區分） */
+.seg.pending, .mchip.pending {
+  background: repeating-linear-gradient(135deg, #e08a00 0 5px, #f2b14a 5px 10px);
+}
 .seg.mine { box-shadow: inset 0 0 0 2px #0b2a66; }
 
 .cal-list { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -232,6 +236,26 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .cal-time { font-variant-numeric: tabular-nums; min-width: 96px; }
 .cal-who { flex: 1 1 auto; word-break: break-word; }
 .cal-free { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+
+/* ---------- 用車需求（第三階段 3-3） ---------- */
+.req-notify { padding: 12px 14px; }
+.req-notify .hint { margin: 4px 0 0; }
+.req-form summary {
+  cursor: pointer; font-weight: 700; font-size: 16px; color: var(--primary);
+  list-style: none; display: flex; align-items: center; justify-content: space-between;
+}
+.req-form summary::-webkit-details-marker { display: none; }
+.req-form summary::after { content: "▾"; font-size: 14px; color: var(--muted); }
+.req-form[open] summary { margin-bottom: 12px; }
+.req-form[open] summary::after { content: "▴"; }
+.req-taken { color: var(--ok); font-weight: 600; }
+label.check.radio { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; margin-bottom: 8px; }
+label.check.radio:has(input:checked) { border-color: var(--ok); background: var(--ok-weak); }
+/* 從 LINE 按鈕開啟時，標示是哪一筆需求 */
+.item.flash { animation: flash 1.6s ease-out 2; }
+@keyframes flash { 0% { box-shadow: 0 0 0 3px var(--warn); } 100% { box-shadow: 0 0 0 3px transparent; } }
+/* 分頁變 5 個時字縮小一點，手機 360px 也排得下 */
+@media (max-width: 400px) { .tabbar button { font-size: 14px; } }
 
 /* ---------- 頁尾：聯絡窗口＋版本號 ---------- */
 .app-footer {
