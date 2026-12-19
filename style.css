@@ -49,8 +49,16 @@ body {
 }
 .home-btn:active, .home-btn:hover { background: rgba(255, 255, 255, .15); }
 .app-title { cursor: pointer; user-select: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.userbox { display: flex; align-items: center; gap: 10px; font-size: 14px; }
-.userbox .btn-link { color: #fff; }
+/* 名字＋登出：一律單行；名字太長時以「…」截斷，「登出」固定不縮（12/19：手機上曾擠成兩行） */
+.topbar-left { flex-shrink: 0; } /* 標題固定完整顯示，空間不夠時只截斷名字 */
+.userbox { display: flex; align-items: center; gap: 10px; font-size: 14px; min-width: 0; flex: 0 1 auto; white-space: nowrap; }
+.userbox #userName { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.userbox .btn-link { color: #fff; flex-shrink: 0; }
+/* 窄螢幕：標題與名字稍微縮小，讓名字多露出幾個字 */
+@media (max-width: 400px) {
+  .topbar h1 { font-size: 17px; }
+  .userbox { font-size: 13px; gap: 8px; }
+}
 
 main { max-width: 720px; margin: 0 auto; padding: 16px; }
 
