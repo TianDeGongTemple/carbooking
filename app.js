@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.2.10';
+  var APP_VERSION = '3.3.11';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -243,7 +243,11 @@
     setSession(null, null);
     clearUserData();
     renderShell();
-    if (expired) toast('登入已失效，請重新登入', true);
+    if (expired) {
+      toast('登入已失效，請重新登入', true);
+      // 在 LINE 內：直接用 LINE 身分重新登入（例如資安 S2 上線後，管理者的舊登入要重新驗證）
+      if (state.lineIdToken) lineAutoLogin();
+    }
   }
 
   /**
@@ -289,9 +293,19 @@
     var params = { code: f.code.value.trim(), phone4: f.phone4.value.trim() };
     var binding = state.bindMode && !!state.lineIdToken;
     if (binding) params.idToken = state.lineIdToken;
+    var action = binding ? 'lineBind' : 'login';
 
-    api(binding ? 'lineBind' : 'login', params)
+    api(action, params)
       .then(function (data) {
+        // 資安 S2：管理者要再輸入 PIN，帶 pin 重送一次（取消＝不登入）
+        if (!data.needPin) return data;
+        return askAdminPin().then(function (pin) {
+          if (!pin) return null;
+          return api(action, Object.assign({ pin: pin }, params));
+        });
+      })
+      .then(function (data) {
+        if (!data) return;
         setSession(data.token, data.user);
         f.reset();
         setBindMode(false);
@@ -303,6 +317,16 @@
         if (err.code === 'LINE_AUTH') setBindMode(false);
         handleError(err);
       });
+  }
+
+  /** 資安 S2：詢問管理者 PIN；回傳 6 位數字字串，取消時回傳 null */
+  function askAdminPin() {
+    return openDialog('管理者驗證',
+      '<p class="hint">管理者帳號需要再輸入一組 6 位數 PIN。</p>' +
+      '<label>管理者 PIN<input name="pin" type="password" inputmode="numeric" pattern="\\d{6}" maxlength="6" ' +
+      'minlength="6" required autocomplete="one-time-code" placeholder="6 位數字" title="請輸入 6 位數字"></label>' +
+      '<p class="hint">PIN 由系統負責人私訊提供；忘記時請洽系統負責人重設。</p>',
+      '登入').then(function (data) { return data ? data.pin : null; });
   }
 
   /* ============================================================
@@ -497,7 +521,10 @@
   function renderRuleHint() {
     var c = state.config;
     if (!c) return;
-    $('#ruleHint').textContent = '可預約 ' + c.maxDaysAhead + ' 天內、單次最長 ' + c.maxHours + ' 小時；送出即完成預約';
+    // maxHours 為 0＝不限時數，就不顯示「單次最長」
+    var days = c.maxDaysAhead >= 365 && c.maxDaysAhead % 365 === 0 ? (c.maxDaysAhead / 365) + ' 年' : c.maxDaysAhead + ' 天';
+    $('#ruleHint').textContent = '可預約 ' + days + '內' +
+      (c.maxHours > 0 ? '、單次最長 ' + c.maxHours + ' 小時' : '') + '；送出即完成預約';
   }
 
   /**
@@ -515,7 +542,7 @@
     if (start.getTime() > now + c.maxDaysAhead * 24 * 3600 * 1000) {
       return '只能預約 ' + c.maxDaysAhead + ' 天內的時段';
     }
-    if (end.getTime() - start.getTime() > c.maxHours * 3600 * 1000) {
+    if (c.maxHours > 0 && end.getTime() - start.getTime() > c.maxHours * 3600 * 1000) {
       return '單次預約最長 ' + c.maxHours + ' 小時';
     }
     return null;
@@ -614,11 +641,19 @@
     return fmtMD.format(d) + '（' + fmtWD.format(d) + '）';
   }
 
-  /** 時段在當天的顯示文字：跨日時以「前一天／隔天」的時間表示 */
+  /**
+   * 時段在當天的顯示文字：
+   * 跨一天以「前日／隔日」表示；跨兩天以上（例如跑玉里三天）改顯示完整日期「12/21 09:00」
+   */
   function timeInDay(startIso, endIso, dayMs) {
     var s = new Date(startIso).getTime(), e = new Date(endIso).getTime();
-    var a = s < dayMs ? '前日 ' + fmtTime.format(new Date(s)) : fmtTime.format(new Date(s));
-    var b = e > dayMs + DAY_MS ? '隔日 ' + fmtTime.format(new Date(e)) : fmtTime.format(new Date(e));
+    function edge(ms, prefix) { return prefix + fmtTime.format(new Date(ms)); }
+    var a = s >= dayMs ? edge(s, '')
+      : s >= dayMs - DAY_MS ? edge(s, '前日 ')
+      : edge(s, fmtMD.format(new Date(s)) + ' ');
+    var b = e <= dayMs + DAY_MS ? edge(e, '')
+      : e <= dayMs + 2 * DAY_MS ? edge(e, '隔日 ')
+      : edge(e, fmtMD.format(new Date(e)) + ' ');
     return a + '–' + b;
   }
 
