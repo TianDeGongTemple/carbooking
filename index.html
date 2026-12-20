@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
 
 </head>
 <body>
@@ -41,11 +41,12 @@
       <div class="card narrow">
         <h2>志工登入</h2>
         <p id="lineBindHint" class="bind-hint" hidden>
-          第一次在 LINE 使用：請輸入志工代碼與電話末四碼完成綁定，之後從 LINE 開啟就會自動登入。
+          第一次在 LINE 使用：請輸入姓名與電話末四碼完成綁定，之後從 LINE 開啟就會自動登入。
         </p>
         <form id="formLogin" autocomplete="on">
-          <label>志工代碼
-            <input name="code" required autocomplete="username" autocapitalize="characters" placeholder="例：V001">
+          <!-- 12/20 業主需求 2：帳號改用姓名（志工代碼也可以） -->
+          <label>姓名
+            <input name="code" required autocomplete="username" autocapitalize="off" placeholder="例：王小明">
           </label>
           <label>電話末四碼
             <input name="phone4" required inputmode="numeric" pattern="\d{4}" maxlength="4"
@@ -53,8 +54,29 @@
           </label>
           <button id="btnLogin" class="btn primary block" type="submit">登入</button>
         </form>
-        <p class="hint">忘記志工代碼請洽管理者。</p>
-        <p class="hint">沒有駕駛授權的成員也可以登入查看「行事曆」。</p>
+        <p class="hint">用姓名和電話末四碼登入（也可以輸入志工代碼）。</p>
+        <p class="hint">還沒加入的志工，請向管理者索取加入連結。</p>
+      </div>
+    </section>
+
+    <!-- ========== 志工自助加入（12/20 業主需求 6：從含邀請碼的連結進入） ========== -->
+    <section id="view-join" class="view" hidden>
+      <div class="card narrow">
+        <h2>加入公務車預約平台</h2>
+        <p class="bind-hint">輸入姓名和手機號碼就完成加入，之後用「姓名＋電話末四碼」登入。</p>
+        <form id="formJoin" autocomplete="on">
+          <label>姓名
+            <input name="name" required maxlength="20" autocomplete="name" placeholder="例：王小明">
+          </label>
+          <label>手機號碼
+            <input name="phone" required inputmode="tel" pattern="[\d\- ]{8,13}" maxlength="13"
+                   autocomplete="tel" placeholder="例：0912345678">
+          </label>
+          <button class="btn primary block" type="submit">加入並登入</button>
+        </form>
+        <p class="hint">加入後是一般成員，可以看行事曆、請求駕駛；需要開車請洽管理者開通。</p>
+        <p class="hint">電話只用來登入和聯絡，不會公開。</p>
+        <button type="button" class="btn-link small-link" id="btnJoinToLogin">已經有帳號？直接登入</button>
       </div>
     </section>
 
@@ -198,7 +220,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=14"></script>
-  <script src="app.js?v=14"></script>
+  <script src="config.js?v=15"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>

@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.14';
+  var APP_VERSION = '3.3.15';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -31,7 +31,8 @@
     calKey: null,      // 最近一次查詢的範圍（避免慢回應覆蓋新畫面）
     calShown: null,    // 目前畫面上資料的範圍 { from, days }
     calData: null,     // 行事曆最近一次查詢結果
-    deepLink: null     // 第三階段 3-3：從 LINE 需求推播按鈕開啟 { rid, act: 'accept'|'decline'|'' }
+    deepLink: null,    // 第三階段 3-3：從 LINE 需求推播按鈕開啟 { rid, act: 'accept'|'decline'|'' }
+    joinCode: null     // 12/20 業主需求 6：自助加入連結的邀請碼（?join=…）
   };
 
   var userNavigated = false; // 使用者是否已自己點過分頁／首頁（啟動時的身分確認不覆蓋使用者的選擇）
@@ -125,10 +126,10 @@
    * API
    * ============================================================ */
 
-  var LOGIN_ACTIONS = ['login', 'lineLogin', 'lineBind'];
+  var LOGIN_ACTIONS = ['login', 'lineLogin', 'lineBind', 'join'];
   /** 會寫入資料的動作（逾時時提示先確認，避免重複送出） */
   var WRITE_ACTIONS = ['createBooking', 'cancelBooking', 'pickup', 'returnVehicle',
-    'setVehicleStatus', 'lineBind',
+    'setVehicleStatus', 'lineBind', 'join',
     'createRequest', 'acceptRequest', 'declineRequest', 'cancelRequest', 'setRequestNotify'];
   var API_TIMEOUT_MS = 20000;
 
@@ -335,6 +336,59 @@
   }
 
   /* ============================================================
+   * 志工自助加入（12/20 業主需求 6）
+   *   連結：…?join=邀請碼 → 輸入姓名、手機號碼 → 直接登入（在 LINE 內開啟時同時綁定 LINE）
+   * ============================================================ */
+
+  var OA_ADD_FRIEND_URL = 'https://line.me/R/ti/p/@185guowv'; // 官方帳號加好友（收通知用）
+
+  /** 讀取網址的 ?join=；格式不對回傳 null */
+  function readJoinParam() {
+    try {
+      var c = new URLSearchParams(location.search).get('join');
+      return c && /^[A-Za-z0-9]{4,32}$/.test(c) ? c : null;
+    } catch (e) { return null; }
+  }
+
+  /** 網址拿掉 join 參數（加入完成後重新整理不會再顯示加入表單） */
+  function clearJoinParam() {
+    state.joinCode = null;
+    try {
+      var u = new URL(location.href);
+      u.searchParams['delete']('join'); // 用中括號：delete 是保留字，舊瀏覽器直接寫 .delete 會語法錯誤
+      history.replaceState(null, '', u.pathname + u.search + u.hash);
+    } catch (e) { /* 舊瀏覽器忽略 */ }
+  }
+
+  function onJoin(e) {
+    e.preventDefault();
+    var f = e.target;
+    api('join', {
+      invite: state.joinCode,
+      name: f.name.value.trim(),
+      phone: f.phone.value.trim(),
+      idToken: state.lineIdToken || ''
+    }).then(function (data) {
+      setSession(data.token, data.user);
+      f.reset();
+      clearJoinParam();
+      setBindMode(false);
+      renderShell();
+      var inLine = !!state.lineIdToken;
+      openDialog(data.isNew ? '歡迎加入！' : '歡迎回來',
+        '<div class="join-done">' +
+        '<p>' + esc(data.user.name) + '，' + (data.isNew ? '已經完成加入。' : '您已經是成員了，已幫您登入。') + '</p>' +
+        '<p><b>下次登入</b>：姓名＋電話末四碼' + (inLine ? '；從 LINE 開啟會自動登入' : '') + '。</p>' +
+        '<p>要收到預約、接單等通知，請加官方帳號好友：<br><a href="' + OA_ADD_FRIEND_URL + '" target="_blank" rel="noopener">👉 加入「天德公車預約管理系統」</a></p>' +
+        (data.user.isDriver ? '' : '<p class="hint">目前是一般成員；需要開車請洽管理者開通駕駛權限。</p>') +
+        '</div>', '開始使用').then(function () { /* 關閉即可 */ });
+    }).catch(function (err) {
+      if (err.code === 'LINE_AUTH') state.lineIdToken = null; // LINE 驗證失敗：改用一般加入（不綁 LINE）
+      handleError(err);
+    });
+  }
+
+  /* ============================================================
    * LINE 自動登入（第二階段 2-1）
    * ============================================================ */
 
@@ -411,7 +465,7 @@
    * ============================================================ */
 
   function showView(name) {
-    ['login', 'book', 'calendar', 'request', 'mine', 'admin', 'trip'].forEach(function (v) {
+    ['login', 'join', 'book', 'calendar', 'request', 'mine', 'admin', 'trip'].forEach(function (v) {
       $('#view-' + v).hidden = v !== name;
     });
   }
@@ -453,7 +507,8 @@
     $('#btnFeedback').hidden = !loggedIn; // 意見回饋需登入（後端記錄是誰送的）
     $('#userBox').hidden = !loggedIn;
     $('#tabbar').hidden = !loggedIn;
-    if (!loggedIn) { showView('login'); return; }
+    // 12/20 業主需求 6：從加入連結進來、還沒登入 → 顯示加入表單
+    if (!loggedIn) { showView(state.joinCode ? 'join' : 'login'); return; }
     var role = state.user.isAdmin ? '（管理者）' : (state.user.isDriver ? '（駕駛）' : '');
     $('#userName').textContent = state.user.name + role;
     $('#tabAdmin').hidden = !state.user.isAdmin;
@@ -1715,9 +1770,12 @@
     var qTab = readTabParam();
     state.tab = qTab;
     state.deepLink = readRequestLink(); // 第三階段 3-3：LINE 需求推播的「同意接單／婉拒」按鈕
+    state.joinCode = readJoinParam();   // 12/20 業主需求 6：自助加入連結
 
     // 事件綁定
     $('#formLogin').addEventListener('submit', onLogin);
+    $('#formJoin').addEventListener('submit', onJoin);
+    $('#btnJoinToLogin').addEventListener('click', function () { clearJoinParam(); renderShell(); });
     $('#formSearch').addEventListener('submit', onSearch);
     $('#btnLogout').addEventListener('click', function () { logout(false); });
     $('#btnHome').addEventListener('click', goHome);
@@ -1766,6 +1824,10 @@
       var t2 = readTabParam();
       if (t2 && t2 !== qTab) state.tab = t2;
       if (!state.deepLink) state.deepLink = readRequestLink();
+      if (!state.joinCode) state.joinCode = readJoinParam();
+      // 已經登入的人點到加入連結：不用再加入
+      if (state.token && state.joinCode) { clearJoinParam(); toast('您已經登入，不用再加入'); }
+      else if (!state.token && state.joinCode) renderShell(); // LIFF 參數晚到：改顯示加入表單
       var wantTab = t2 || qTab; // 網址指定的分頁（沒有＝依身分的預設分頁）
 
       // 已登入：向後端確認身分是否仍有效（角色可能已被調整）

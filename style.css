@@ -245,6 +245,10 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .cal-who { flex: 1 1 auto; word-break: break-word; }
 .cal-free { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 
+/* ---------- 志工自助加入（12/20 業主需求 6） ---------- */
+.small-link { display: block; margin: 8px auto 0; font-size: 14px; color: var(--primary); }
+.join-done p { margin: 0 0 10px; }
+
 /* ---------- 用車需求（第三階段 3-3） ---------- */
 h3.first { margin-top: 4px; }
 .list[data-empty]:empty::after { content: attr(data-empty); }
