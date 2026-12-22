@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.15';
+  var APP_VERSION = '3.3.16';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -31,6 +31,7 @@
     calKey: null,      // 最近一次查詢的範圍（避免慢回應覆蓋新畫面）
     calShown: null,    // 目前畫面上資料的範圍 { from, days }
     calData: null,     // 行事曆最近一次查詢結果
+    extendLink: null,  // 12/22 業主需求 4：從逾時推播「延長借車時間」開啟 { bid }
     deepLink: null,    // 第三階段 3-3：從 LINE 需求推播按鈕開啟 { rid, act: 'accept'|'decline'|'' }
     joinCode: null     // 12/20 業主需求 6：自助加入連結的邀請碼（?join=…）
   };
@@ -128,7 +129,7 @@
 
   var LOGIN_ACTIONS = ['login', 'lineLogin', 'lineBind', 'join'];
   /** 會寫入資料的動作（逾時時提示先確認，避免重複送出） */
-  var WRITE_ACTIONS = ['createBooking', 'cancelBooking', 'pickup', 'returnVehicle',
+  var WRITE_ACTIONS = ['createBooking', 'cancelBooking', 'extendBooking', 'pickup', 'pickupMeter', 'returnVehicle',
     'setVehicleStatus', 'lineBind', 'join',
     'createRequest', 'acceptRequest', 'declineRequest', 'cancelRequest', 'setRequestNotify'];
   var API_TIMEOUT_MS = 20000;
@@ -275,6 +276,7 @@
       $(sel).innerHTML = '';
     });
     state.deepLink = null;
+    state.extendLink = null;
     state.calMode = 'week';
     state.calFrom = null;
     state.calMonth = null;
@@ -480,9 +482,9 @@
   function allowedTab(tab) {
     if (VALID_TABS.indexOf(tab) < 0) return defaultTab();
     if (tab === 'admin' && !(state.user && state.user.isAdmin)) return defaultTab();
-    // 第三階段 3-3：「用車需求」只有授權駕駛有；其他人（例如需求者點 LINE 通知裡的連結）改到「我的預約」看自己的需求
-    if (tab === 'request' && !(state.user && state.user.isDriver)) return 'mine';
-    // 一般成員也能進「預約用車」，畫面相同，最後按「請求駕駛」
+    // 「用車需求」只有授權駕駛有；12/22 圖文選單「徵求駕駛」連 ?tab=request → 一般成員改到「徵求駕駛」表單
+    if (tab === 'request' && !(state.user && state.user.isDriver)) return canBook() ? 'mine' : 'book';
+    // 一般成員的「預約用車」分頁顯示為「徵求駕駛」（不選車）
     return tab;
   }
 
@@ -513,8 +515,16 @@
     $('#userName').textContent = state.user.name + role;
     $('#tabAdmin').hidden = !state.user.isAdmin;
     $('#tabRequest').hidden = !state.user.isDriver; // 第三階段 3-3：只有授權駕駛回覆用車需求
-    // 第三階段 3-3：「預約用車」所有人都看得到；一般成員顯示「需要駕駛」說明
-    $('#bookMemberHint').hidden = canBook();
+    // 12/22 業主需求 3、9：一般成員的「預約用車」改成「徵求駕駛」（不選車，只填用車資料）
+    var member = !canBook();
+    $('#bookMemberHint').hidden = !member;
+    $('#tabBook').textContent = member ? '徵求駕駛' : '預約用車';
+    $('#bookTitle').textContent = member ? '徵求駕駛' : '預約用車';
+    $('#reqFields').hidden = !member;
+    $('#reqFields').disabled = !member;
+    $('#btnSearch').textContent = member ? '送出徵求' : '查詢可用車輛';
+    $('#vehicleList').hidden = member;
+    $('#legendOverdue').hidden = !state.user.isAdmin; // 12/22 業主需求 4：逾時未還只有管理者看得到
     $('#myList').hidden = !canBook(); // 一般成員不能直接預約，「我的預約」只顯示用車需求
     renderRuleHint();
     switchTab(allowedTab(state.tab));
@@ -528,6 +538,8 @@
     });
     showView(tab);
     if (tab === 'calendar') loadCalendar();
+    // 12/22 業主需求 8：回到「預約用車」時，畫面上若有上次查詢結果就重新查一次（例如有人提前還車，車已空出）
+    if (tab === 'book' && state.search && canBook()) refreshSearch();
     // 第三階段 3-3：「用車需求」＝駕駛回覆；「我的預約」含自己提出的需求；「管理頁」含全部需求
     if (tab === 'request') loadRequests();
     if (tab === 'mine') { loadMine(); loadRequests(); }
@@ -593,7 +605,7 @@
     var days = c.maxDaysAhead >= 365 && c.maxDaysAhead % 365 === 0 ? (c.maxDaysAhead / 365) + ' 年' : c.maxDaysAhead + ' 天';
     $('#ruleHint').textContent = '可預約 ' + days + '內' +
       (c.maxHours > 0 ? '、單次最長 ' + c.maxHours + ' 小時' : '') +
-      (state.user && !canBook() ? '；選好車後按「請求駕駛」' : '；送出即完成預約');
+      (state.user && !canBook() ? '；送出後會通知駕駛，車輛由駕駛選擇' : '；送出即完成預約');
   }
 
   /**
@@ -631,25 +643,67 @@
       toast(ruleError, true);
       return;
     }
+
+    // 12/22 業主需求 3：一般成員「徵求駕駛」→ 直接建立用車需求（不選車，車輛由接單的駕駛選）
+    if (!canBook()) {
+      submitRequest(f, start, end);
+      return;
+    }
+
     state.search = { start: start, end: end };
-    var tk = state.token;
-    api('availability', { start: start, end: end })
-      .then(function (list) { if (isSameSession(tk)) renderVehicles(list); })
+    refreshSearch();
+  }
+
+  /** 用目前的查詢時段（state.search）重新查空車 */
+  function refreshSearch() {
+    var q = state.search, tk = state.token;
+    api('availability', { start: q.start, end: q.end })
+      .then(function (list) { if (isSameSession(tk) && state.search === q) renderVehicles(list); })
       .catch(handleError);
+  }
+
+  /**
+   * 一般成員「徵求駕駛」：送出用車需求（不指定車輛）
+   * 後端只檢查該時段至少有一台座位足夠的空車；車輛由接單的駕駛選擇
+   */
+  function submitRequest(f, start, end) {
+    var btn = $('#btnSearch');
+    btn.disabled = true;
+    api('createRequest', {
+      start: start,
+      end: end,
+      destination: f.destination.value.trim(),
+      purpose: f.purpose.value.trim(),
+      passengers: Number(f.passengers.value),
+      contact: f.contact.value.trim()
+    }).then(function (res) {
+      toast(res.pushed > 0 ? '已送出，LINE 通知了 ' + res.pushed + ' 位駕駛' : '已送出；目前沒有駕駛收到 LINE 通知，管理者會協助找駕駛');
+      // 清空用車資料，避免下次重複送出同樣內容
+      f.destination.value = '';
+      f.purpose.value = '';
+      f.passengers.value = '1';
+      f.contact.value = '';
+      userNavigated = true;
+      switchTab('mine');
+    }).catch(handleError).then(function () { btn.disabled = false; });
   }
 
   function renderVehicles(list) {
     var box = $('#vehicleList');
     if (!list.length) { resetVehicleList(HINT_NO_VEHICLE); return; }
-    // 可用的排前面
-    list.sort(function (a, b) { return (b.available ? 1 : 0) - (a.available ? 1 : 0); });
+    // 排序：可預約 → 已被預約 → 保養中（12/22 業主需求 7：保養中的車也列出，但不能選）
+    function rank(v) { return v.available ? 0 : v.maintenance ? 2 : 1; }
+    list.sort(function (a, b) { return rank(a) - rank(b); });
     box.innerHTML = list.map(function (v) {
-      var busy = v.busy.map(function (b) { return fmtRange(b.start, b.end) + '（' + esc(b.status) + '）'; }).join('<br>');
+      var busy = v.maintenance ? '' : v.busy.map(function (b) { return fmtRange(b.start, b.end) + '（' + esc(b.status) + '）'; }).join('<br>');
+      var tag = v.available ? '<span class="badge ok">可預約</span>'
+        : v.maintenance ? '<span class="badge warn">🔧 保養中</span>'
+        : '<span class="badge danger">已被預約</span>';
       return '<div class="item ' + (v.available ? 'selectable' : 'disabled') + '" data-vehicle="' + esc(v.id) + '">' +
-        '<div class="item-head"><span class="item-title">' + esc(v.plate) + '</span>' +
-        (v.available ? '<span class="badge ok">可預約</span>' : '<span class="badge danger">已被預約</span>') + '</div>' +
+        '<div class="item-head"><span class="item-title">' + esc(v.plate) + '</span>' + tag + '</div>' +
         '<div class="item-sub">' + esc(v.model) + (v.seats ? '・' + v.seats + ' 人座' : '') +
         (v.note ? '・' + esc(v.note) : '') + '</div>' +
+        (v.maintenance ? '<div class="busy">保養中，暫停預約</div>' : '') +
         (busy ? '<div class="busy">占用：' + busy + '</div>' : '') +
         '</div>';
     }).join('');
@@ -660,46 +714,14 @@
     var el = e.target.closest('[data-vehicle]');
     if (!el || !el.classList.contains('selectable')) return;
     var v = ($('#vehicleList')._vehicles || []).filter(function (x) { return x.id === el.getAttribute('data-vehicle'); })[0];
-    if (!v || !state.search) return;
+    if (!v || !state.search || !canBook()) return;
 
-    // 第三階段 3-3：沒有駕駛授權的成員 → 同一個畫面，最後改成「請求駕駛」（建立用車需求，通知授權駕駛）
-    var asRequest = !canBook();
     var body =
-      (asRequest ? '<p class="bind-hint">您為一般帳號，需請求駕駛</p>' : '') +
       '<div class="summary"><b>' + esc(v.plate) + '</b> ' + esc(v.model) + '<br>' +
       fmtRange(state.search.start, state.search.end) + '</div>' +
       '<label>事由<input name="purpose" required maxlength="200" placeholder="例：送物資至○○據點"></label>' +
       '<label>目的地<input name="destination" required maxlength="200"></label>' +
-      '<label>乘車人數<input name="passengers" type="number" required min="1" max="' + (v.seats || 60) + '" value="1" inputmode="numeric"></label>' +
-      (asRequest
-        ? '<label>聯絡方式（選填）<input name="contact" maxlength="100" placeholder="例：0912-345-678 或 LINE 名稱"></label>' +
-          '<p class="hint">送出後系統會 LINE 通知並為您匹配授權駕駛，有人接單會再通知您；等待期間這台車會先幫您保留。聯絡方式只有駕駛與管理者看得到。</p>'
-        : '');
-
-    if (asRequest) {
-      openDialog('請求駕駛', body, '請求駕駛').then(function (data) {
-        if (!data) return;
-        api('createRequest', {
-          vehicleId: v.id,
-          start: state.search.start,
-          end: state.search.end,
-          purpose: data.purpose,
-          destination: data.destination,
-          passengers: Number(data.passengers),
-          contact: data.contact || ''
-        }).then(function (res) {
-          toast(res.pushed > 0 ? '已送出，LINE 通知了 ' + res.pushed + ' 位駕駛' : '已送出；目前沒有駕駛收到 LINE 通知，管理者會協助找駕駛');
-          state.search = null;
-          resetVehicleList();
-          userNavigated = true;
-          switchTab('mine');
-        }).catch(function (err) {
-          handleError(err);
-          if (err.code === 'CONFLICT') $('#formSearch').requestSubmit();
-        });
-      });
-      return;
-    }
+      '<label>乘車人數<input name="passengers" type="number" required min="1" max="' + (v.seats || 60) + '" value="1" inputmode="numeric"></label>';
 
     openDialog('確認預約', body, '送出預約').then(function (data) {
       if (!data) return;
@@ -756,6 +778,18 @@
       : e <= dayMs + 2 * DAY_MS ? edge(e, '隔日 ')
       : edge(e, fmtMD.format(new Date(e)) + ' ');
     return a + '–' + b;
+  }
+
+  /**
+   * 行事曆的狀態文字（12/22 業主需求 4）：
+   *   已預約／待駕駛（找駕駛中）／使用中／已使用（已還車）；逾時未還只有管理者會收到 overdue＝true
+   */
+  function calBadge(b) {
+    if (b.overdue) return '<span class="badge danger">逾時未還</span>';
+    if (b.pending || b.status === '待接單') return '<span class="badge warn">待駕駛</span>';
+    if (b.status === '已取車') return '<span class="badge ok">使用中</span>';
+    if (b.status === '已還車') return '<span class="badge">已使用</span>';
+    return badge(b.status);
   }
 
   function segClass(b) {
@@ -863,7 +897,15 @@
       return;
     }
     if (state.calMode === 'month') renderMonth(vf); else renderWeek(vf, vehicles);
+
+    // 12/22 業主需求 7：保養中的車在行事曆最上方標示（所有帳號都看得到）
+    var maint = vehicles.filter(isMaint).map(function (v) { return esc(v.plate); });
+    if (maint.length) {
+      $('#calBody').insertAdjacentHTML('afterbegin', '<p class="cal-maint">🔧 保養中（暫停預約）：' + maint.join('、') + '</p>');
+    }
   }
+
+  function isMaint(v) { return v.status === '保養中'; }
 
   /**
    * 月曆模式：每格顯示日期與當天預約色塊（手機只顯示色條，寬螢幕顯示「時間 車號」）
@@ -881,7 +923,7 @@
       var list = bookingsOn(day, vf);
       var chips = list.slice(0, MAX_CHIPS).map(function (b) {
         var s = new Date(b.start).getTime();
-        var label = (s < day ? '續 ' : fmtTime.format(new Date(s)) + ' ') + b.plate;
+        var label = (s < day ? '續 ' : fmtTime.format(new Date(s)) + ' ') + (b.plate || '待駕駛');
         return '<i class="mchip ' + segClass(b) + (b.mine ? ' mine' : '') + '"><span>' + esc(label) + '</span></i>';
       }).join('');
       var more = list.length > MAX_CHIPS ? '<em class="mmore">+' + (list.length - MAX_CHIPS) + '</em>' : '';
@@ -903,25 +945,39 @@
       var dayEnd = day + DAY_MS;
       var list = bookingsOn(day, vf);
 
+      // 某段預約在當天時間軸上的色塊
+      var segHtml = function (b) {
+        var s = Math.max(new Date(b.start).getTime(), day), e = Math.min(new Date(b.end).getTime(), dayEnd);
+        var left = (s - day) / DAY_MS * 100, width = Math.max((e - s) / DAY_MS * 100, 1.5);
+        return '<i class="seg ' + segClass(b) + (b.mine ? ' mine' : '') + '" style="left:' + left.toFixed(2) +
+          '%;width:' + width.toFixed(2) + '%" title="' + esc(timeInDay(b.start, b.end, day) + ' ' + b.memberName) + '"></i>';
+      };
+
       // 每台車一條 24 小時時間軸
       var tracks = vehicles.map(function (v) {
-        var segs = list.filter(function (b) { return b.vehicleId === v.id; }).map(function (b) {
-          var s = Math.max(new Date(b.start).getTime(), day), e = Math.min(new Date(b.end).getTime(), dayEnd);
-          var left = (s - day) / DAY_MS * 100, width = Math.max((e - s) / DAY_MS * 100, 1.5);
-          return '<i class="seg ' + segClass(b) + (b.mine ? ' mine' : '') + '" style="left:' + left.toFixed(2) +
-            '%;width:' + width.toFixed(2) + '%" title="' + esc(timeInDay(b.start, b.end, day) + ' ' + b.memberName) + '"></i>';
-        }).join('');
-        return '<div class="cal-row"><span class="cal-plate">' + esc(v.plate) + '</span>' +
+        var segs = list.filter(function (b) { return b.vehicleId === v.id; }).map(segHtml).join('');
+        // 保養中：今天以後的時間軸畫灰色斜紋（過去日期照實際預約顯示）
+        var maint = isMaint(v) && dayEnd > today;
+        return '<div class="cal-row' + (maint ? ' maint' : '') + '"><span class="cal-plate">' + esc(v.plate) +
+          (maint ? '<small>保養中</small>' : '') + '</span>' +
           '<div class="cal-track">' + segs + '</div></div>';
       }).join('');
+      // 12/22 業主需求 3、4：還沒選車的「待駕駛」需求另列一行（篩選單一車輛時不顯示）
+      var noCar = list.filter(function (b) { return !b.vehicleId; });
+      if (noCar.length) {
+        tracks += '<div class="cal-row nocar"><span class="cal-plate">待駕駛</span><div class="cal-track">' +
+          noCar.map(segHtml).join('') + '</div></div>';
+      }
 
       var items = list.map(function (b) {
         return '<li class="' + (b.mine ? 'mine' : '') + '"><span class="cal-time">' + esc(timeInDay(b.start, b.end, day)) + '</span>' +
-          '<span class="cal-who">' + esc(b.plate) + '・' + esc(b.memberName) + (b.mine ? '（我）' : '') + '</span>' +
-          badge(b.status, b.overdue) + '</li>';
+          '<span class="cal-who">' + esc(b.plate || '車輛待選') + '・' + esc(b.memberName) + (b.mine ? '（我）' : '') +
+          // 12/22 業主需求 8：提前還車 → 時段已改成實際還車時間，註明原訂結束
+          (b.plannedEnd ? '<small class="cal-early">提前還車（原訂 ' + esc(fmtTime.format(new Date(b.plannedEnd))) + '）</small>' : '') + '</span>' +
+          calBadge(b) + '</li>';
       }).join('');
 
-      // 授權駕駛：「預約這天」；一般成員：「這天要用車」（同一個預約畫面，最後按「請求駕駛」）
+      // 授權駕駛：「預約這天」；一般成員：「這天要用車」（帶到「徵求駕駛」表單）
       var dayBtn = dayEnd > Date.now()
         ? '<button class="btn small" type="button" data-cal-book="' + day + '">' + (canBook() ? '預約這天' : '這天要用車') + '</button>'
         : '';
@@ -1000,7 +1056,7 @@
     var f = $('#formSearch');
     f.start.value = toLocalInput(new Date(start));
     f.end.value = toLocalInput(new Date(start + 2 * 3600 * 1000));
-    toast('已帶入 ' + dayLabel(dayMs) + '，可調整時段後查詢');
+    toast('已帶入 ' + dayLabel(dayMs) + (canBook() ? '，可調整時段後查詢' : '，填好用車資料後送出'));
   }
 
   /* ============================================================
@@ -1035,7 +1091,13 @@
         a.push('<span class="action-hint">可於 ' + fmtDT.format(from) + ' 起取車</span>');
       }
     }
-    if (b.status === '已取車') a.push('<button class="btn primary small" data-act="return">還車</button>');
+    // 12/22 取車分兩段：取車後要先「補登里程油量」（上車發動後拍儀表板），補登完才能還車
+    if (b.status === '已取車') {
+      a.push(b.meterPending
+        ? '<button class="btn ok small" data-act="meter">📟 補登里程油量</button><span class="action-hint">補登後才能還車</span>'
+        : '<button class="btn primary small" data-act="return">還車</button>');
+      a.push('<button class="btn small" data-act="extend">⏱️ 延長</button>'); // 12/22 業主需求 4
+    }
     if (isBooked(b.status) || b.status === '待核准') a.push('<button class="btn danger small" data-act="cancel">取消預約</button>');
     return a.join('');
   }
@@ -1047,6 +1109,75 @@
       var box = $('#myList');
       box._bookings = list;
       box.innerHTML = list.map(function (b) { return bookingCard(b, myActions(b), false); }).join('');
+      handleExtendLink(list, loadMine);
+    }).catch(handleError);
+  }
+
+  /** 讀取逾時推播「延長借車時間」按鈕帶來的參數（bid、act＝extend）；沒有時回傳 null */
+  function readExtendLink() {
+    try {
+      var p = new URLSearchParams(location.search);
+      var bid = p.get('bid');
+      if (p.get('act') !== 'extend' || !bid || !/^[\w-]{1,40}$/.test(bid)) return null;
+      return { bid: bid };
+    } catch (e) { return null; }
+  }
+
+  /** 從 LINE 按鈕開啟：清單載入後自動打開「延長借車時間」視窗（只處理一次） */
+  function handleExtendLink(list, reload) {
+    var link = state.extendLink;
+    if (!link) return;
+    state.extendLink = null;
+    var b = list.filter(function (x) { return x.id === link.bid; })[0];
+    if (!b) { toast('找不到這筆預約（可能已還車，或不是您的預約）', true); return; }
+    if (b.status !== '已取車' && !isBooked(b.status)) { toast('這筆預約' + b.status + '，不需要延長'); return; }
+    openExtend(b, reload);
+  }
+
+  /**
+   * 延長借車時間（12/22 業主需求 4）
+   * 先問後端「最晚可延到幾點」；後面有人預約時，超過就顯示警告、不能送出（使用者 12/22 決定：警告並擋下）
+   */
+  function openExtend(b, reload) {
+    api('extendInfo', { bookingId: b.id }).then(function (info) {
+      var end = new Date(info.booking.end).getTime();
+      var base = Math.max(end, Date.now());
+      var latest = info.latestEnd ? new Date(info.latestEnd).getTime() : 0;
+      if (latest && latest <= base + 60 * 1000) {
+        toast('⚠️ ' + fmtDT.format(new Date(latest)) + ' 起 ' + info.nextBy + ' 已預約這台車，無法再延長，請盡快還車', true);
+        return;
+      }
+      // 預設：往後 1 小時並對齊整點／半點；後面有人預約時不超過最晚時間
+      var half = 30 * 60 * 1000;
+      var def = Math.ceil((base + 3600 * 1000) / half) * half;
+      if (latest && def > latest) def = latest;
+      var warn = latest
+        ? '<p class="extend-warn" id="extendWarn">⚠️ ' + esc(fmtDT.format(new Date(latest))) + ' 起 ' + esc(info.nextBy) +
+          ' 已預約這台車，最晚只能延長到 <b>' + esc(fmtTime.format(new Date(latest))) + '</b></p>'
+        : '<p class="hint">這台車之後沒有人預約。</p>';
+      var body = '<div class="summary"><b>' + esc(b.plate) + '</b><br>' + fmtRange(b.start, b.end) +
+        (b.memberCode && b.memberCode !== state.user.code ? '<br>駕駛：' + esc(b.memberName) : '') + '</div>' +
+        '<label>延長到<input name="end" type="datetime-local" required step="900" value="' + toLocalInput(new Date(def)) + '"' +
+        (latest ? ' max="' + toLocalInput(new Date(latest)) + '"' : '') + '></label>' + warn;
+      var done = openDialog('延長借車時間', body, '延長');
+      // 選的時間超過最晚可延長時間：警告變紅、不能按「延長」
+      var input = $('#dialogBody input[name=end]');
+      var check = function () {
+        var over = latest && new Date(fromLocalInput(input.value)).getTime() > latest;
+        $('#dialogOk').disabled = !!over;
+        var w = $('#extendWarn');
+        if (w) w.classList.toggle('over', !!over);
+      };
+      input.addEventListener('input', check);
+      check();
+      return done.then(function (d) {
+        $('#dialogOk').disabled = false;
+        if (!d) return;
+        return api('extendBooking', { bookingId: b.id, end: fromLocalInput(d.end) }).then(function (nb) {
+          toast('已延長到 ' + fmtDT.format(new Date(nb.end)));
+          reload();
+        });
+      });
     }).catch(handleError);
   }
 
@@ -1075,7 +1206,10 @@
     }
 
     // 第三階段 3-2：駕駛本人 → 取還車頁面（定位＋拍照）
-    if (act === 'pickup' || act === 'return') startTrip(b, reload);
+    if (act === 'pickup' || act === 'meter' || act === 'return') startTrip(b, reload);
+
+    // 12/22 業主需求 4：延長借車時間（駕駛本人、管理者）
+    if (act === 'extend') openExtend(b, reload);
 
     // 第三階段 3-2：管理者代為取車／還車（必填原因；不檢查定位、不拍照）
     if (act === 'proxyPickup' || act === 'proxyReturn') {
@@ -1146,56 +1280,80 @@
     if (reload) reload();
   }
 
+  /** 一個拍照格（取車 4 角、儀表板、車損共用） */
+  function photoSlotHtml(a, label) {
+    return '<div class="photo-slot" data-angle="' + esc(a.key) + '">' +
+      '<div class="ps-head"><b>' + esc(label) + '</b><span class="ps-status"></span></div>' +
+      '<div class="ps-hint">' + esc(a.hint) + '</div>' +
+      '<img class="ps-thumb" alt="" hidden>' +
+      '<div class="ps-msg"></div>' +
+      '<div class="ps-actions">' +
+      '<label class="btn small primary ps-shoot">📷 拍照<input type="file" accept="image/*" capture="environment" hidden></label>' +
+      '<button type="button" class="btn small ps-retry" hidden>重新上傳</button>' +
+      '</div></div>';
+  }
+
+  /**
+   * 取還車頁面（12/22 取車分兩段）
+   *   pickup：① 車外定位＋4 個角（勾車損加拍）→ 送出取車 → 確認畫面給櫃台 → 領鑰匙
+   *   meter ：② 上車發動後拍儀表板＋填里程油量（補登）
+   *   return：③ 定位＋4 個角＋儀表板＋里程油量 → 送出還車
+   */
   function renderTrip() {
     var t = state.trip, info = t.info, b = t.b;
-    var isPickup = info.phase === '取車';
+    var step = info.step || (info.phase === '取車' ? 'pickup' : 'return'); // 舊後端沒有 step
     var n = 0;
+    var title = { 'pickup': '🚗 取車（1／2：車外）', 'meter': '📟 補登取車里程油量（2／2）', 'return': '🅿️ 還車' }[step];
     var html =
       '<div class="card trip-head">' +
-      '<h2>' + (isPickup ? '🚗 取車' : '🅿️ 還車') + '　' + esc(b.plate) + '</h2>' +
+      '<h2>' + title + '　' + esc(b.plate) + '</h2>' +
       '<div class="item-sub">' + fmtRange(b.start, b.end) + '・' + esc(b.purpose) + ' → ' + esc(b.destination) + '</div>' +
+      (step === 'pickup' ? '<p class="hint">先在車外完成取車、把畫面給櫃台看、領鑰匙；<b>上車發動後</b>再補登儀表板與里程油量。</p>' : '') +
+      (step === 'meter' ? '<p class="hint">請先發動車子，讓儀表板亮起來，里程數字和油表都要拍清楚。</p>' : '') +
       '</div>';
 
     if (info.geoOn) {
       html += '<div class="card"><h3>' + (++n) + '. 確認位置</h3><div id="tripGeo"></div></div>';
     }
     if (info.photoOn) {
-      html += '<div class="card"><h3>' + (++n) + '. 拍照（6 張都要拍）</h3>' +
+      html += '<div class="card"><h3>' + (++n) + '. 拍照（' + info.angles.length + ' 張都要拍）</h3>' +
         '<p class="hint">按「拍照」會開啟相機' + (IS_ANDROID ? '；<b>跳出選單時請選「相機」</b>' : '') +
         '。照片要在現場拍，拍完會自動上傳。</p><div class="photo-grid">' +
-        info.angles.map(function (a, i) {
-          return '<div class="photo-slot" data-angle="' + esc(a.key) + '">' +
-            '<div class="ps-head"><b>' + (i + 1) + '. ' + esc(a.key) + '</b><span class="ps-status"></span></div>' +
-            '<div class="ps-hint">' + esc(a.hint) + '</div>' +
-            '<img class="ps-thumb" alt="" hidden>' +
-            '<div class="ps-msg"></div>' +
-            '<div class="ps-actions">' +
-            '<label class="btn small primary ps-shoot">📷 拍照<input type="file" accept="image/*" capture="environment" hidden></label>' +
-            '<button type="button" class="btn small ps-retry" hidden>重新上傳</button>' +
-            '</div></div>';
-        }).join('') + '</div></div>';
+        info.angles.map(function (a, i) { return photoSlotHtml(a, (i + 1) + '. ' + a.key); }).join('') + '</div></div>';
     }
 
-    html += '<div class="card"><h3>' + (++n) + '. 填寫' + (isPickup ? '取車' : '還車') + '資料</h3>' +
-      '<form id="tripForm">' +
-      '<label>' + (isPickup ? '取車' : '還車') + '里程（公里）<input name="mileage" type="number" required min="0" inputmode="numeric"></label>' +
-      '<label>' + (isPickup ? '取車' : '還車') + '油量' + fuelSelect('fuel') + '</label>' +
-      (isPickup
-        ? '<label class="check"><input type="checkbox" name="damage"> 發現車損（刮傷、凹陷、故障等）</label>' +
-          '<label id="tripDamageBox" hidden>車損說明<textarea name="damageNote" maxlength="500" ' +
-          'placeholder="例：右後保險桿有 10 公分刮痕（照片 4 可看到）"></textarea>' +
-          '<span class="hint">回報後仍可取車，系統會通知管理者處理</span></label>'
-        : '') +
-      '<label>備註（選填）<textarea name="note" maxlength="500" placeholder="車況、異常等"></textarea></label>' +
+    var form = '';
+    if (step === 'pickup') {
+      // ① 車外：不填里程油量；勾車損要寫說明並加拍車損照片（業主需求 1）
+      form =
+        '<label class="check"><input type="checkbox" name="damage"> 發現車損（刮傷、凹陷、故障等）</label>' +
+        '<div id="tripDamageBox" hidden>' +
+        '<label>車損說明<textarea name="damageNote" maxlength="500" placeholder="例：右後保險桿有 10 公分刮痕"></textarea></label>' +
+        (info.photoOn && info.damageAngle ? photoSlotHtml(info.damageAngle, '📷 車損照片（必拍）') : '') +
+        '<p class="hint">回報後仍可取車，系統會通知管理者處理</p></div>';
+    } else {
+      var word = step === 'meter' ? '取車' : '還車';
+      form =
+        '<label>' + word + '里程（公里）<input name="mileage" type="number" required min="0" inputmode="numeric"></label>' +
+        '<label>' + word + '油量' + fuelSelect('fuel') + '</label>';
+    }
+    if (step !== 'meter') form += '<label>備註（選填）<textarea name="note" maxlength="500" placeholder="車況、異常等"></textarea></label>';
+
+    var btnText = { 'pickup': '送出取車', 'meter': '送出補登', 'return': '送出還車' }[step];
+    html += '<div class="card"><h3>' + (++n) + '. ' + (step === 'pickup' ? '車況回報' : '填寫' + (step === 'meter' ? '取車' : '還車') + '資料') + '</h3>' +
+      '<form id="tripForm">' + form +
       '<p id="tripMissing" class="hint"></p>' +
-      '<button id="tripSubmit" class="btn block ' + (isPickup ? 'ok' : 'primary') + '" type="submit">' +
-      '送出' + (isPickup ? '取車' : '還車') + '</button>' +
+      '<button id="tripSubmit" class="btn block ' + (step === 'return' ? 'primary' : 'ok') + '" type="submit">' + btnText + '</button>' +
       '</form>' +
       '<button type="button" class="btn block trip-back" data-trip-back>返回</button></div>';
 
+    t.step = step;
     $('#tripBody').innerHTML = html;
     if (info.geoOn) setGeo('locating', '定位中…第一次會詢問是否允許使用位置，請按「允許」');
-    if (info.photoOn) info.angles.forEach(function (a) { renderSlot(a.key); });
+    if (info.photoOn) {
+      info.angles.forEach(function (a) { renderSlot(a.key); });
+      if (info.damageAngle) renderSlot(info.damageAngle.key);
+    }
     updateTripSubmit();
   }
 
@@ -1403,6 +1561,10 @@
     if (t.info.photoOn) {
       var left = t.info.angles.filter(function (a) { return !(t.photos[a.key] && t.photos[a.key].status === 'done'); });
       if (left.length) miss.push('照片（還差 ' + left.length + ' 張）');
+      // 勾了「發現車損」：車損照片也要拍（業主需求 1）
+      var dmg = document.querySelector('#tripForm [name=damage]');
+      var dk = t.info.damageAngle && t.info.damageAngle.key;
+      if (dmg && dmg.checked && dk && !(t.photos[dk] && t.photos[dk].status === 'done')) miss.push('車損照片');
     }
     return miss;
   }
@@ -1420,15 +1582,25 @@
     var t = state.trip, f = e.target;
     if (!t || tripMissing().length) return;
     if (!f.reportValidity()) return;
-    var isPickup = t.info.phase === '取車';
-    var damage = isPickup && f.damage.checked;
-    if (damage && !f.damageNote.value.trim()) { toast('發現車損請簡單說明位置與狀況', true); f.damageNote.focus(); return; }
-    api(isPickup ? 'pickup' : 'returnVehicle', {
-      bookingId: t.b.id, mileage: Number(f.mileage.value), fuel: f.fuel.value, note: f.note.value,
-      damage: damage, damageNote: damage ? f.damageNote.value : '', loc: t.loc
-    }).then(function (res) {
-      if (state.trip !== t) return;
-      showTripConfirm(res && res.confirm);
+    var step = t.step;
+    var req;
+    if (step === 'pickup') {
+      var damage = f.damage.checked;
+      if (damage && !f.damageNote.value.trim()) { toast('發現車損請簡單說明位置與狀況', true); f.damageNote.focus(); return; }
+      req = api('pickup', { bookingId: t.b.id, note: f.note.value, damage: damage, damageNote: damage ? f.damageNote.value : '', loc: t.loc });
+    } else if (step === 'meter') {
+      req = api('pickupMeter', { bookingId: t.b.id, mileage: Number(f.mileage.value), fuel: f.fuel.value }).then(function () {
+        if (state.trip !== t) return null;
+        toast('已補登取車里程與油量，祝行車平安');
+        backFromTrip();
+        return null;
+      });
+    } else {
+      req = api('returnVehicle', { bookingId: t.b.id, mileage: Number(f.mileage.value), fuel: f.fuel.value, note: f.note.value, loc: t.loc });
+    }
+    req.then(function (res) {
+      if (!res || state.trip !== t) return;
+      showTripConfirm(res.confirm);
     }).catch(function (err) {
       handleError(err);
       if (err.code === 'GEOFENCE' && t.info.geoOn) locateTrip();
@@ -1448,10 +1620,17 @@
       '<div class="tc-plate">' + esc(c.plate) + '</div>' +
       '<div class="tc-row">駕駛：<b>' + esc(c.driver) + '</b></div>' +
       '<div class="tc-row">' + esc(c.phase) + '時間：<b>' + fmtDT.format(new Date(c.time)) + '</b></div>' +
+      // 12/22 業主需求 5：還車畫面顯示本次行駛里程
+      (!isPickup && c.distance !== null && c.distance !== undefined ? '<div class="tc-row">本次行駛：<b>' + esc(c.distance) + ' 公里</b></div>' : '') +
       '<div class="tc-clock">現在時間 <span id="tcClock"></span></div>' +
       '<p class="tc-hint">請將此畫面出示給櫃台人員，確認後' + (isPickup ? '領取' : '交還') + '鑰匙</p>' +
       '</div>' +
-      '<button type="button" class="btn block primary" data-trip-back>完成</button>';
+      (isPickup && t.step === 'pickup'
+        // 取車分兩段：拿到鑰匙、上車發動後直接接著補登
+        ? '<div class="card trip-next"><b>下一步：</b>拿到鑰匙、上車發動後，按下面按鈕拍儀表板並填里程油量（補登後才能還車）。' +
+          '<button type="button" class="btn block ok" data-trip-meter>📟 上車了，補登里程油量</button></div>' +
+          '<button type="button" class="btn block" data-trip-back>稍後再補登</button>'
+        : '<button type="button" class="btn block primary" data-trip-back>完成</button>');
     function tick() {
       var el = $('#tcClock');
       if (el) el.textContent = new Intl.DateTimeFormat('zh-TW', {
@@ -1465,6 +1644,13 @@
 
   function onTripClick(e) {
     if (e.target.closest('[data-trip-back]')) { backFromTrip(); return; }
+    if (e.target.closest('[data-trip-meter]')) {
+      // 確認畫面 → 直接進入補登（同一筆預約，重新取得步驟＝meter）
+      var t = state.trip, b = t.b, reload = t.reload;
+      leaveTrip();
+      startTrip(b, reload);
+      return;
+    }
     if (e.target.closest('[data-trip-relocate]')) { locateTrip(); return; }
     var retry = e.target.closest('.ps-retry');
     if (retry) { uploadSlot(retry.closest('.photo-slot').getAttribute('data-angle')); }
@@ -1476,14 +1662,15 @@
       var box = $('#tripDamageBox');
       box.hidden = !e.target.checked;
       if (e.target.checked) box.querySelector('textarea').focus();
+      updateTripSubmit(); // 勾了車損 → 車損照片變成必拍
     }
   }
 
   /* ============================================================
    * 用車需求（第三階段 3-3，F3）：要車但沒有駕駛 → 駕駛接單
-   *   需求者（沒有駕駛授權）：在「預約用車」用同一個畫面選時段、選車，最後按「請求駕駛」（onVehicleClick）；
+   *   需求者（沒有駕駛授權）：在「徵求駕駛」填時段＋用車資料送出（不選車，submitRequest）；
    *                          這裡看自己的需求狀態、取消
-   *   授權駕駛：看等待接單的需求，只回覆「同意接單／婉拒」（車已由需求者選好）、切換「LINE 通知」
+   *   授權駕駛：看等待接單的需求，「同意接單」時選車（12/22 業主需求 3）或「婉拒」、切換「LINE 通知」
    *   管理者：看全部需求、代為取消
    *   從 LINE 推播按鈕開啟：?tab=request&rid=需求ID&act=accept|decline → 自動打開確認視窗
    * ============================================================ */
@@ -1571,18 +1758,45 @@
 
   function requestSummary(r) {
     return '<div class="summary"><b>' + esc(r.destination) + '</b><br>' + fmtRange(r.start, r.end) + '<br>' +
-      (r.plate ? '車輛：' + esc(r.plate) + '<br>' : '') +
+      '車輛：' + (r.plate ? esc(r.plate) : '接單時選擇') + '<br>' +
       '需求者：' + esc(r.requesterName) + '・' + esc(r.passengers) + ' 人<br>事由：' + esc(r.purpose) +
       (r.contact ? '<br>聯絡：' + esc(r.contact) : '') + '</div>';
   }
 
-  /** 同意接單：確認需求內容（車已由需求者選好）→ 送出（後端在鎖內確認還沒被別人接走） */
+  /** 接單時可選的車：該時段空著、座位夠的車（預設選第一台） */
+  function vehicleRadios(list, passengers) {
+    var ok = list.filter(function (v) { return v.available && (!v.seats || v.seats >= passengers); });
+    if (!ok.length) return '';
+    return ok.map(function (v, i) {
+      return '<label class="check radio"><input type="radio" name="vehicleId" value="' + esc(v.id) + '"' +
+        (i === 0 ? ' checked' : '') + ' required> <b>' + esc(v.plate) + '</b> ' + esc(v.model) +
+        (v.seats ? '・' + v.seats + ' 人座' : '') + '</label>';
+    }).join('');
+  }
+
+  /**
+   * 同意接單（12/22 業主需求 3）：需求沒有指定車 → 駕駛在這裡選車；
+   * 舊需求（需求者已選車）→ 只確認。後端在鎖內再確認沒被接走、車沒被占用
+   */
   function acceptRequest(r) {
-    var body = requestSummary(r) +
-      '<p class="hint">按「確定接單」後，會用需求者選的車建立一筆以您為駕駛的預約，並 LINE 通知需求者。</p>';
-    openDialog('同意接單', body, '確定接單', 'ok').then(function (d) {
+    var pick = r.vehicleId
+      ? Promise.resolve(null)
+      : api('availability', { start: r.start, end: r.end });
+    pick.then(function (list) {
+      var radios = list ? vehicleRadios(list, Number(r.passengers) || 1) : '';
+      if (list && !radios) {
+        toast('這個時段已沒有座位足夠的空車，無法接單；請聯絡管理者', true);
+        return null;
+      }
+      var body = requestSummary(r) +
+        (list ? '<p class="field-title">選擇車輛</p>' + radios : '') +
+        '<p class="hint">按「確定接單」後，會建立一筆以您為駕駛的預約，並 LINE 通知需求者。</p>';
+      return openDialog('同意接單', body, '確定接單', 'ok');
+    }).then(function (d) {
       if (!d) return;
-      return api('acceptRequest', { requestId: r.id }).then(function (res) {
+      var params = { requestId: r.id };
+      if (d.vehicleId) params.vehicleId = d.vehicleId;
+      return api('acceptRequest', params).then(function (res) {
         toast('接單成功：' + res.booking.plate + '，已加到「我的預約」');
         userNavigated = true;
         switchTab('mine');
@@ -1665,7 +1879,8 @@
       // 第三階段 3-2：別人的預約 → 代為取車／還車（必填原因）；自己的預約請到「我的預約」正常取還車
       var mine = function (b) { return b.memberCode === state.user.code; };
       $('#adminInUse').innerHTML = inUse.map(function (b) {
-        return bookingCard(b, mine(b) ? '' : '<button class="btn small" data-act="proxyReturn">代為還車</button>', true);
+        return bookingCard(b, (mine(b) ? '' : '<button class="btn small" data-act="proxyReturn">代為還車</button>') +
+          '<button class="btn small" data-act="extend">⏱️ 延長</button>', true); // 12/22 業主需求 4：管理者可代為延長
       }).join('');
       $('#adminRecent').innerHTML = recent.map(function (b) {
         var act = '';
@@ -1690,6 +1905,7 @@
 
       // 存起來給按鈕事件查找
       $('#view-admin')._bookings = bookings;
+      handleExtendLink(bookings, loadAdmin); // 從管理者逾時推播的「延長借車時間」開啟
     }).catch(handleError);
   }
 
@@ -1770,6 +1986,7 @@
     var qTab = readTabParam();
     state.tab = qTab;
     state.deepLink = readRequestLink(); // 第三階段 3-3：LINE 需求推播的「同意接單／婉拒」按鈕
+    state.extendLink = readExtendLink(); // 12/22 業主需求 4：逾時推播的「延長借車時間」按鈕
     state.joinCode = readJoinParam();   // 12/20 業主需求 6：自助加入連結
 
     // 事件綁定
@@ -1824,6 +2041,7 @@
       var t2 = readTabParam();
       if (t2 && t2 !== qTab) state.tab = t2;
       if (!state.deepLink) state.deepLink = readRequestLink();
+      if (!state.extendLink) state.extendLink = readExtendLink();
       if (!state.joinCode) state.joinCode = readJoinParam();
       // 已經登入的人點到加入連結：不用再加入
       if (state.token && state.joinCode) { clearJoinParam(); toast('您已經登入，不用再加入'); }

@@ -245,6 +245,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 .cal-who { flex: 1 1 auto; word-break: break-word; }
 .cal-free { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 
+/* 徵求駕駛欄位外框（不要瀏覽器預設的 fieldset 框線） */
+.plain-fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+
 /* ---------- 志工自助加入（12/20 業主需求 6） ---------- */
 .small-link { display: block; margin: 8px auto 0; font-size: 14px; color: var(--primary); }
 .join-done p { margin: 0 0 10px; }
@@ -337,6 +340,10 @@ label.ps-shoot:not(.primary) { color: var(--text); }
 label.check { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 15px; }
 label.check input { width: 22px; min-height: 22px; height: 22px; margin: 0; flex: none; }
 .trip-back { margin-top: 10px; }
+/* 12/22 取車分兩段：確認畫面下方的「下一步：補登里程油量」 */
+.trip-next { border-color: var(--ok); background: var(--ok-weak); font-size: 15px; }
+.trip-next .btn { margin-top: 10px; }
+#tripDamageBox .photo-slot { margin-bottom: 8px; border-color: var(--warn); }
 #tripMissing { color: var(--warn); }
 /* 大字確認畫面：給櫃台人員看 */
 .trip-confirm { text-align: center; padding: 24px 16px; border: 3px solid var(--ok); }
@@ -351,3 +358,19 @@ label.check input { width: 22px; min-height: 22px; height: 22px; margin: 0; flex
 .tc-clock { margin-top: 14px; font-size: 16px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .tc-clock span { font-size: 22px; color: var(--text); font-weight: 700; }
 .tc-hint { margin: 14px 0 0; font-size: 15px; color: var(--muted); }
+/* 12/22 業主需求 3：接單視窗「選擇車輛」標題 */
+.field-title { font-weight: 600; margin: 12px 0 6px; }
+
+/* 12/22 業主需求 7：保養中的車（行事曆上方提示、時間軸灰色斜紋） */
+.cal-maint { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: var(--warn-weak); color: var(--warn); font-size: 14px; }
+.cal-row.maint .cal-track { background: repeating-linear-gradient(135deg, #d5dae3 0 4px, #eef1f5 4px 8px); }
+.cal-plate small { display: block; font-size: 10px; font-weight: 400; color: var(--warn); line-height: 1.1; }
+
+/* 12/22 業主需求 8：提前還車註記 */
+.cal-early { display: block; font-size: 12px; font-weight: 400; color: var(--muted); }
+
+/* 12/22 業主需求 4：延長借車時間的警告（後面有人預約）；超過最晚時間時變紅 */
+.extend-warn { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-weak); color: var(--warn); font-size: 14px; }
+.extend-warn.over { background: #fde8e7; color: var(--danger); font-weight: 600; }
+/* 行事曆「待駕駛」那一行（還沒選車的需求） */
+.cal-row.nocar .cal-plate { color: var(--warn); }

@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=15">
+  <link rel="stylesheet" href="style.css?v=16">
 
 </head>
 <body>
@@ -74,19 +74,18 @@
           </label>
           <button class="btn primary block" type="submit">加入並登入</button>
         </form>
-        <p class="hint">加入後是一般成員，可以看行事曆、請求駕駛；需要開車請洽管理者開通。</p>
+        <p class="hint">加入後是一般成員，可以看行事曆、徵求駕駛；需要開車請洽管理者開通。</p>
         <p class="hint">電話只用來登入和聯絡，不會公開。</p>
         <button type="button" class="btn-link small-link" id="btnJoinToLogin">已經有帳號？直接登入</button>
       </div>
     </section>
 
-    <!-- ========== 預約用車 ========== -->
+    <!-- ========== 預約用車（駕駛）／徵求駕駛（一般成員，12/22 業主需求 3、9） ========== -->
     <section id="view-book" class="view" hidden>
       <div class="card">
-        <h2>預約用車</h2>
-        <!-- 第三階段 3-3：沒有駕駛授權的成員也用這個畫面，最後按「請求駕駛」 -->
+        <h2 id="bookTitle">預約用車</h2>
         <p id="bookMemberHint" class="bind-hint" hidden>
-          您為一般帳號，需請求駕駛：選好時段和車輛後按「請求駕駛」，系統會 LINE 通知並為您匹配授權駕駛。
+          您為一般帳號，需徵求駕駛：填好時段和用車資料後送出，系統會 LINE 通知並為您匹配授權駕駛，車輛由駕駛選擇。
         </p>
         <form id="formSearch">
           <div class="grid2">
@@ -97,8 +96,15 @@
               <input type="datetime-local" name="end" required step="900">
             </label>
           </div>
+          <!-- 一般成員才顯示；disabled 時不參與表單驗證（駕駛查車時不用填） -->
+          <fieldset id="reqFields" class="plain-fieldset" disabled hidden>
+            <label>目的地<input name="destination" required maxlength="200" placeholder="例：玉里、○○醫院"></label>
+            <label>事由<input name="purpose" required maxlength="200" placeholder="例：送物資、接送長輩"></label>
+            <label>乘車人數<input name="passengers" type="number" required min="1" max="60" value="1" inputmode="numeric"></label>
+            <label>聯絡方式（選填）<input name="contact" maxlength="100" placeholder="例：0912-345-678 或 LINE 名稱"></label>
+          </fieldset>
           <p class="hint" id="ruleHint"></p>
-          <button class="btn primary block" type="submit">查詢可用車輛</button>
+          <button id="btnSearch" class="btn primary block" type="submit">查詢可用車輛</button>
         </form>
       </div>
       <div id="vehicleList" class="list"></div>
@@ -126,9 +132,9 @@
       <div class="cal-legend">
         <span><i class="seg booked"></i>已預約</span>
         <span><i class="seg inuse"></i>使用中</span>
-        <span><i class="seg returned"></i>已還車</span>
-        <span><i class="seg overdue"></i>逾時未還</span>
-        <span><i class="seg pending"></i>待接單（找駕駛）</span>
+        <span><i class="seg returned"></i>已使用</span>
+        <span id="legendOverdue" hidden><i class="seg overdue"></i>逾時未還</span>
+        <span><i class="seg pending"></i>待駕駛</span>
       </div>
       <div id="calBody"></div>
     </section>
@@ -139,7 +145,7 @@
         <h2>用車需求</h2>
         <button class="btn small" type="button" data-refresh="request">重新整理</button>
       </div>
-      <p class="hint">有人需要駕駛載，請回覆「同意接單」或「婉拒」。車已由需求者選好。</p>
+      <p class="hint">有人需要駕駛載，請回覆「同意接單」（接單時選車）或「婉拒」。</p>
       <div id="reqOpen" class="list" data-empty="目前沒有需要駕駛的需求"></div>
       <label class="check req-notify"><input type="checkbox" id="reqNotify"> 有新需求時用 LINE 通知我</label>
     </section>
@@ -151,10 +157,10 @@
         <button class="btn small" type="button" data-refresh="mine">重新整理</button>
       </div>
 
-      <!-- 一般成員從「預約用車」按「請求駕駛」產生的需求；駕駛沒有提出過就隱藏 -->
+      <!-- 一般成員從「徵求駕駛」送出的需求；駕駛沒有提出過就隱藏 -->
       <div id="reqMineBox" hidden>
         <div id="reqMine" class="list"></div>
-        <p class="hint">要用車請到「預約用車」選時段和車輛，最後按「請求駕駛」。</p>
+        <p class="hint">要用車請到「徵求駕駛」填時段和用車資料後送出，車輛由駕駛選擇。</p>
       </div>
 
       <div id="myList" class="list"></div>
@@ -220,7 +226,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=15"></script>
-  <script src="app.js?v=15"></script>
+  <script src="config.js?v=16"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
