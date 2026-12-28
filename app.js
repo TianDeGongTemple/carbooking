@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.16';
+  var APP_VERSION = '3.3.17';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -1280,11 +1280,83 @@
     if (reload) reload();
   }
 
+  /**
+   * 儀表板示意圖：藍框＝一定要拍清楚的里程和油表
+   * V250d 依實車配置畫；其他車型用通用圖（不標示位置）。不寫按鍵步驟（尚未實車確認）
+   */
+  function dashGuideHtml(model) {
+    var isV250 = /v\s*250/i.test(model || '');
+
+    // 藍框＋中間文字
+    function mark(x, y, w, h, text) {
+      return '<rect class="g-mark" x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="5"/>' +
+        '<text class="g-mark-text" x="' + (x + w / 2) + '" y="' + (y + h / 2 + 4) + '">' + text + '</text>';
+    }
+
+    var body, tip;
+    if (isV250) {
+      // 左：時速表（下方油表）　中：螢幕（總里程）　右：轉速表（下方是水溫）
+      body = '<circle class="g-dial" cx="48" cy="65" r="40"/><circle class="g-dial" cx="192" cy="65" r="40"/>' +
+        '<path class="g-needle" d="M48 60 L27 70 M192 60 L168 56"/>' +
+        '<rect class="g-dial" x="94" y="25" width="52" height="80" rx="4"/>' +
+        '<text x="48" y="44">時速</text><text x="192" y="44">轉速</text><text x="192" y="90">水溫</text>' +
+        mark(27, 74, 42, 20, '油表') + mark(97, 55, 46, 22, '里程');
+      tip = '左下是油表（右下是水溫）<br>中間螢幕要切到看得到總里程的畫面';
+    } else {
+      body = mark(40, 28, 160, 32, '里程　045238') + mark(40, 72, 160, 32, '油表　E ～ F');
+      tip = '里程和油表都要清楚，注意反光';
+    }
+
+    return '<div class="ps-guide dash">' +
+      '<svg viewBox="0 0 240 130" role="img" aria-label="儀表板拍攝示意圖">' +
+      '<rect class="g-frame" x="3" y="5" width="234" height="120" rx="12"/>' + body +
+      '</svg>' +
+      '<div class="ps-guide-tip">' + tip + '</div>' +
+      '</div>';
+  }
+
+  /**
+   * 站位示意圖（俯視，車頭朝上）：車外 4 個角各一張；儀表板另畫；其他角度回傳空字串
+   * 藍點＝現在要站的位置，淺藍區域＝鏡頭要拍到的範圍
+   */
+  function guideHtml(key, model) {
+    if (key === '儀表板') return dashGuideHtml(model);
+    // 每個角度：[是否左右鏡射, 是否前後鏡射]；基準是「左前角」
+    var flips = { '左前角': [false, false], '右前角': [true, false], '左後角': [false, true], '右後角': [true, true] };
+    var flip = flips[key];
+    if (!flip) return '';
+
+    // 依角度鏡射座標（畫布 240×170，車身置中）
+    function x(v, mirror) { return mirror ? 240 - v : v; }
+    function y(v, mirror) { return mirror ? 170 - v : v; }
+    function pt(px, py) { return x(px, flip[0]) + ',' + y(py, flip[1]); }
+
+    var dots = '';
+    Object.keys(flips).forEach(function (k) {
+      var on = k === key;
+      dots += '<circle class="g-dot' + (on ? ' on' : '') + '" cx="' + x(45, flips[k][0]) +
+        '" cy="' + y(20, flips[k][1]) + '" r="' + (on ? 10 : 7) + '"/>';
+    });
+
+    return '<div class="ps-guide">' +
+      '<svg viewBox="0 0 240 170" role="img" aria-label="' + esc('站位示意圖：' + key) + '">' +
+      '<rect class="g-car" x="90" y="30" width="60" height="110" rx="18"/>' +
+      '<path class="g-glass" d="M97 62 H143 M97 112 H143"/>' +
+      '<text x="120" y="52">車頭</text><text x="120" y="130">車尾</text>' +
+      '<polygon class="g-cone" points="' + pt(45, 20) + ' ' + pt(144, 30) + ' ' + pt(90, 130) + '"/>' +
+      dots +
+      '<text class="g-here" x="' + x(45, flip[0]) + '" y="' + (flip[1] ? 132 : 46) + '">你站這裡</text>' +
+      '</svg>' +
+      '<div class="ps-guide-tip">手機橫拍，整台車拍進去</div>' +
+      '</div>';
+  }
+
   /** 一個拍照格（取車 4 角、儀表板、車損共用） */
-  function photoSlotHtml(a, label) {
+  function photoSlotHtml(a, label, model) {
     return '<div class="photo-slot" data-angle="' + esc(a.key) + '">' +
       '<div class="ps-head"><b>' + esc(label) + '</b><span class="ps-status"></span></div>' +
       '<div class="ps-hint">' + esc(a.hint) + '</div>' +
+      guideHtml(a.key, model) +
       '<img class="ps-thumb" alt="" hidden>' +
       '<div class="ps-msg"></div>' +
       '<div class="ps-actions">' +
@@ -1319,7 +1391,7 @@
       html += '<div class="card"><h3>' + (++n) + '. 拍照（' + info.angles.length + ' 張都要拍）</h3>' +
         '<p class="hint">按「拍照」會開啟相機' + (IS_ANDROID ? '；<b>跳出選單時請選「相機」</b>' : '') +
         '。照片要在現場拍，拍完會自動上傳。</p><div class="photo-grid">' +
-        info.angles.map(function (a, i) { return photoSlotHtml(a, (i + 1) + '. ' + a.key); }).join('') + '</div></div>';
+        info.angles.map(function (a, i) { return photoSlotHtml(a, (i + 1) + '. ' + a.key, info.vehicleModel); }).join('') + '</div></div>';
     }
 
     var form = '';

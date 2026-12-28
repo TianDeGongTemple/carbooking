@@ -331,6 +331,25 @@ dialog h3 { margin: 0 0 12px; color: var(--text); font-size: 18px; }
 .ps-status.bad { color: var(--danger); font-weight: 700; }
 .ps-status.busy { color: var(--primary); }
 .ps-hint { font-size: 13px; color: var(--muted); margin: 2px 0 8px; }
+/* 站位示意圖（車外 4 角）：拍完就收起來，畫面不會太長 */
+.ps-guide { margin: 0 0 8px; text-align: center; }
+.ps-guide svg { display: block; width: 100%; max-width: 220px; height: auto; margin: 0 auto; }
+.ps-guide svg text { font-size: 12px; text-anchor: middle; fill: var(--muted); }
+.ps-guide svg text.g-here { fill: var(--primary); font-weight: 700; }
+.ps-guide .g-car { fill: #fff; stroke: var(--muted); stroke-width: 2; }
+.ps-guide .g-glass { fill: none; stroke: var(--line); stroke-width: 3; }
+.ps-guide .g-cone { fill: var(--primary); opacity: .16; }
+.ps-guide .g-dot { fill: #fff; stroke: var(--muted); stroke-width: 2; }
+.ps-guide .g-dot.on { fill: var(--primary); stroke: var(--primary); }
+.ps-guide-tip { font-size: 13px; font-weight: 700; color: var(--primary); }
+/* 儀表板示意圖 */
+.ps-guide.dash svg { max-width: 260px; }
+.ps-guide .g-frame { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.ps-guide .g-dial { fill: #fff; stroke: var(--muted); stroke-width: 2; }
+.ps-guide .g-needle { fill: none; stroke: var(--danger); stroke-width: 2; }
+.ps-guide .g-mark { fill: var(--primary-weak); stroke: var(--primary); stroke-width: 2; }
+.ps-guide svg text.g-mark-text { fill: var(--primary); font-weight: 700; }
+.photo-slot.done .ps-guide { display: none; }
 .ps-thumb { display: block; width: 100%; max-height: 180px; object-fit: cover; border-radius: 8px; margin-bottom: 8px; }
 .ps-msg { font-size: 13px; color: var(--danger); margin-bottom: 6px; }
 .photo-slot.done .ps-msg { color: var(--ok); }
