@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.17';
+  var APP_VERSION = '3.3.18';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -37,6 +37,9 @@
   };
 
   var userNavigated = false; // 使用者是否已自己點過分頁／首頁（啟動時的身分確認不覆蓋使用者的選擇）
+  var startingUp = false;    // 開啟階段：讀取類請求不蓋全畫面轉圈（3.3.18）
+  /** 開啟階段不顯示轉圈的動作；送出、查詢空車等使用者自己按的操作仍照常轉圈 */
+  var STARTUP_QUIET = ['config', 'me', 'lineLogin', 'calendar', 'myBookings', 'requests', 'adminBookings', 'adminVehicles'];
   var CAL_DAYS = 7;
   var DAY_MS = 24 * 3600 * 1000;
   var VALID_TABS = ['book', 'calendar', 'request', 'mine', 'admin'];
@@ -143,7 +146,7 @@
       return Promise.reject(new Error('尚未設定 API_URL，請編輯 config.js'));
     }
     var body = Object.assign({ action: action, token: state.token }, params || {});
-    var silent = !!opts.silent;
+    var silent = !!opts.silent || (startingUp && STARTUP_QUIET.indexOf(action) >= 0);
     if (!silent) setLoading(true);
 
     // 逾時：Apps Script 偶爾在「取回結果」那一段卡住，避免畫面一直轉圈
@@ -187,6 +190,24 @@
 
   function handleError(err) {
     toast(err && err.message ? err.message : String(err), true);
+  }
+
+  /** 清單還沒有資料時先放「載入中…」（否則空清單會顯示「目前沒有資料」）；已有內容不覆蓋 */
+  function showListLoading(selectors) {
+    selectors.forEach(function (sel) {
+      var el = $(sel);
+      if (!el.innerHTML.trim()) el.innerHTML = '<div class="empty-hint is-loading">載入中…</div>';
+    });
+  }
+
+  /** 讀取失敗：把「載入中…」換成失敗說明 */
+  function showListFailed(selectors) {
+    selectors.forEach(function (sel) {
+      var hint = $(sel).querySelector('.is-loading');
+      if (!hint) return;
+      hint.classList.remove('is-loading');
+      hint.textContent = '載入失敗，請按「重新整理」再試一次';
+    });
   }
 
   /* ============================================================
@@ -430,7 +451,6 @@
    */
   function initLine() {
     if (!maybeInLine()) return Promise.resolve();
-    setLoading(true);
     return loadLiffSdk()
       .then(function () { return window.liff.init({ liffId: CFG.LIFF_ID }); })
       .then(function () {
@@ -439,8 +459,31 @@
       })
       .catch(function (err) {
         console.warn('LIFF 初始化失敗', err);
-      })
-      .then(function () { setLoading(false); });
+      });
+  }
+
+  /** LIFF 第一次轉進來的暫時網址（?liff.state=…）：liff.init() 之後會自動換到真正的網址 */
+  function isLiffRedirecting() {
+    try { return new URLSearchParams(location.search).has('liff.state'); } catch (e) { return false; }
+  }
+
+  var LIFF_REDIRECT_WAIT_MS = 1500;
+
+  /** 等 LIFF 轉址；轉址成功時這一頁會被換掉，沒轉走（例如初始化失敗）才繼續往下 */
+  function waitLiffRedirect() {
+    if (!isLiffRedirecting()) return Promise.resolve();
+    return new Promise(function (resolve) { setTimeout(resolve, LIFF_REDIRECT_WAIT_MS); });
+  }
+
+  /** LINE 尚未準備好時，登入／加入按鈕先停用（否則可能登入了卻沒綁定 LINE） */
+  function setLineWaiting(on) {
+    var login = $('#btnLogin'), join = $('#btnJoin');
+    login.disabled = on;
+    join.disabled = on;
+    login.classList.toggle('is-loading', on); // 按鈕前的小轉圈
+    join.classList.toggle('is-loading', on);
+    login.textContent = on ? 'LINE 登入中…' : (state.bindMode ? '綁定 LINE 並登入' : '登入');
+    join.textContent = on ? 'LINE 連線中…' : '加入並登入';
   }
 
   /** 用 LINE 身分自動登入；尚未綁定時切換為綁定表單 */
@@ -467,7 +510,7 @@
    * ============================================================ */
 
   function showView(name) {
-    ['login', 'join', 'book', 'calendar', 'request', 'mine', 'admin', 'trip'].forEach(function (v) {
+    ['boot', 'login', 'join', 'book', 'calendar', 'request', 'mine', 'admin', 'trip'].forEach(function (v) {
       $('#view-' + v).hidden = v !== name;
     });
   }
@@ -833,6 +876,7 @@
     var key = state.calMode + ':' + r.from + ':' + r.days;
     state.calKey = key;
     renderCalendarToolbar(r);
+    showListLoading(['#calBody']);
     var tk = state.token;
     api('calendar', { from: new Date(r.from).toISOString(), days: r.days })
       .then(function (data) {
@@ -1000,7 +1044,7 @@
       if (mode === state.calMode) return;
       state.calMode = mode;
       state.calShown = null;
-      $('#calBody').innerHTML = '<div class="empty-hint">載入中…</div>'; // 先清掉另一種模式的畫面
+      $('#calBody').innerHTML = '<div class="empty-hint is-loading">載入中…</div>'; // 先清掉另一種模式的畫面
       if (mode === 'month') {
         // 進月曆時顯示 7 天模式目前所在的月份
         var t = twParts(state.calFrom !== null ? state.calFrom : todayStartMs());
@@ -1104,13 +1148,17 @@
 
   function loadMine() {
     var tk = state.token;
+    showListLoading(['#myList']);
     api('myBookings').then(function (list) {
       if (!isSameSession(tk)) return;
       var box = $('#myList');
       box._bookings = list;
       box.innerHTML = list.map(function (b) { return bookingCard(b, myActions(b), false); }).join('');
       handleExtendLink(list, loadMine);
-    }).catch(handleError);
+    }).catch(function (err) {
+      showListFailed(['#myList']);
+      handleError(err);
+    });
   }
 
   /** 讀取逾時推播「延長借車時間」按鈕帶來的參數（bid、act＝extend）；沒有時回傳 null */
@@ -1771,12 +1819,16 @@
   function loadRequests() {
     var tk = state.token;
     var params = state.deepLink && state.deepLink.rid ? { requestId: state.deepLink.rid } : {};
+    showListLoading(['#reqOpen']);
+    // 一般成員的「我的預約」只有用車需求，資料回來前要先把區塊打開，否則整頁空白
+    if (!canBook()) { $('#reqMineBox').hidden = false; showListLoading(['#reqMine']); }
     return api('requests', params).then(function (data) {
       if (!isSameSession(tk)) return;
       renderRequests(data);
       handleRequestDeepLink(data);
     }).catch(function (err) {
       state.deepLink = null;
+      showListFailed(['#reqOpen', '#reqMine']);
       handleError(err);
     });
   }
@@ -1940,6 +1992,7 @@
 
   function loadAdmin() {
     var tk = state.token;
+    showListLoading(['#adminInUse', '#adminRecent', '#adminVehicles']);
     Promise.all([api('adminBookings'), api('adminVehicles')]).then(function (res) {
       if (!isSameSession(tk)) return;
       var bookings = res[0], vehicles = res[1];
@@ -1978,7 +2031,10 @@
       // 存起來給按鈕事件查找
       $('#view-admin')._bookings = bookings;
       handleExtendLink(bookings, loadAdmin); // 從管理者逾時推播的「延長借車時間」開啟
-    }).catch(handleError);
+    }).catch(function (err) {
+      showListFailed(['#adminInUse', '#adminRecent', '#adminVehicles']);
+      handleError(err);
+    });
   }
 
   function onAdminAction(e) {
@@ -2097,42 +2153,67 @@
     });
 
     initSearchForm();
-    renderShell();
     renderFooter();
 
     if (!CFG.API_URL) {
+      renderShell();
       toast('尚未設定 API_URL，請編輯 config.js', true);
       return;
     }
 
-    // 讀取規則設定（公開 API）
-    api('config').then(function (c) { state.config = c; renderRuleHint(); renderFooter(); }).catch(function () { /* 不影響使用 */ });
+    /** 畫出版面（會一併讀取目前分頁的資料）並讀取規則設定（公開 API） */
+    function startPage() {
+      renderShell();
+      api('config').then(function (c) { state.config = c; renderRuleHint(); renderFooter(); }).catch(function () { /* 不影響使用 */ });
+    }
 
-    initLine().then(function () {
+    var firstDeep = state.deepLink, firstExtend = state.extendLink;
+    var waitingLine = maybeInLine() && !state.token;
+    if (waitingLine) setLineWaiting(true);
+    startingUp = true;
+
+    var lineReady;
+    if (maybeInLine() && isLiffRedirecting()) {
+      // LIFF 暫時網址：馬上就會換頁，先不畫分頁、不讀資料（避免閃一下別的分頁、白讀一次）
+      showView('boot');
+      lineReady = initLine().then(waitLiffRedirect).then(startPage);
+    } else {
+      startPage();
+      lineReady = initLine();
+    }
+
+    lineReady.then(function () {
+      var shownTab = state.tab; // 畫面目前顯示的分頁
       // LIFF 會先把參數放在 liff.state，init 之後才轉回 ?tab=…，所以這裡再讀一次
       var t2 = readTabParam();
-      if (t2 && t2 !== qTab) state.tab = t2;
-      if (!state.deepLink) state.deepLink = readRequestLink();
-      if (!state.extendLink) state.extendLink = readExtendLink();
+      if (t2 && t2 !== qTab && !userNavigated) state.tab = t2;
+      if (!firstDeep) state.deepLink = readRequestLink();
+      if (!firstExtend) state.extendLink = readExtendLink();
+      var lateLink = (!firstDeep && !!state.deepLink) || (!firstExtend && !!state.extendLink); // 按鈕參數晚到
       if (!state.joinCode) state.joinCode = readJoinParam();
       // 已經登入的人點到加入連結：不用再加入
       if (state.token && state.joinCode) { clearJoinParam(); toast('您已經登入，不用再加入'); }
       else if (!state.token && state.joinCode) renderShell(); // LIFF 參數晚到：改顯示加入表單
-      var wantTab = t2 || qTab; // 網址指定的分頁（沒有＝依身分的預設分頁）
 
       // 已登入：向後端確認身分是否仍有效（角色可能已被調整）
       if (state.token) {
-        api('me').then(function (u) {
+        var before = JSON.stringify(state.user);
+        return api('me').then(function (u) {
           setSession(state.token, u);
-          // 身分確認後重新決定分頁（舊版存的身分沒有「授權駕駛」，一開始可能被導到行事曆）；
-          // 使用者已自己點過分頁就不動
-          if (!userNavigated) state.tab = wantTab;
-          renderShell();
+          // 使用者已自己點過分頁就不動；否則依網址指定的分頁（沒有＝依身分的預設分頁）
+          var target = userNavigated ? state.tab : allowedTab(t2 || qTab);
+          // 身分、分頁、按鈕參數都沒變就不重畫（重畫會把資料再讀一次）
+          if (JSON.stringify(u) !== before || (!userNavigated && target !== shownTab) || lateLink) {
+            state.tab = target;
+            renderShell();
+          }
         }).catch(function () { /* UNAUTHORIZED 已在 api() 內處理 */ });
-        return;
       }
       // 尚未登入、且在 LINE 內開啟：用 LINE 身分自動登入
-      if (state.lineIdToken) lineAutoLogin();
+      if (state.lineIdToken) return lineAutoLogin();
+    }).finally(function () {
+      startingUp = false;
+      if (waitingLine) setLineWaiting(false);
     });
   }
 

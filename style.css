@@ -312,6 +312,15 @@ dialog h3 { margin: 0 0 12px; color: var(--text); font-size: 18px; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* 3.3.18：開啟時的小轉圈（清單「載入中…」、登入按鈕），不蓋住畫面、可繼續操作 */
+.empty-hint.is-loading::before,
+.btn.is-loading::before {
+  content: ""; display: inline-block; width: 16px; height: 16px; margin-right: 8px; vertical-align: -3px;
+  border-radius: 50%; border: 2px solid currentColor; border-top-color: transparent;
+  animation: spin .8s linear infinite;
+}
+.empty-hint.is-loading::before { border-color: var(--primary); border-top-color: var(--primary-weak); }
+
 [hidden] { display: none !important; }
 
 /* ---------- 取車／還車（第三階段 3-2） ---------- */

@@ -14,7 +14,7 @@
   <meta name="apple-mobile-web-app-title" content="公務車預約">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <!-- ?v=版本號：每次改版 app.js／style.css 時一起改，強制瀏覽器（含 LINE 內建瀏覽器）下載新檔 -->
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
 
 </head>
 <body>
@@ -36,6 +36,9 @@
   </header>
 
   <main id="main">
+    <!-- LINE 開啟時的暫時網址（?liff.state=）：馬上會換頁，只顯示「載入中…」 -->
+    <section id="view-boot" class="view" hidden><div class="empty-hint is-loading">載入中…</div></section>
+
     <!-- ========== 登入 ========== -->
     <section id="view-login" class="view" hidden>
       <div class="card narrow">
@@ -72,7 +75,7 @@
             <input name="phone" required inputmode="tel" pattern="[\d\- ]{8,13}" maxlength="13"
                    autocomplete="tel" placeholder="例：0912345678">
           </label>
-          <button class="btn primary block" type="submit">加入並登入</button>
+          <button id="btnJoin" class="btn primary block" type="submit">加入並登入</button>
         </form>
         <p class="hint">加入後是一般成員，可以看行事曆、徵求駕駛；需要開車請洽管理者開通。</p>
         <p class="hint">電話只用來登入和聯絡，不會公開。</p>
@@ -226,7 +229,7 @@
   <div id="loading" class="loading" hidden><div class="spinner"></div></div>
 
   <!-- LINE LIFF SDK 由 app.js 在「LINE 內開啟」時才動態載入，電腦版不下載（第二階段 2-1） -->
-  <script src="config.js?v=17"></script>
-  <script src="app.js?v=17"></script>
+  <script src="config.js?v=18"></script>
+  <script src="app.js?v=18"></script>
 </body>
 </html>
