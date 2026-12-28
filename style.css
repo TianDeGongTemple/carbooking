@@ -321,6 +321,9 @@ dialog h3 { margin: 0 0 12px; color: var(--text); font-size: 18px; }
 }
 .empty-hint.is-loading::before { border-color: var(--primary); border-top-color: var(--primary-weak); }
 
+/* 3.3.19：畫面上是「上次資料」時的提示列 */
+.stale-note { margin: 0 0 10px; }
+
 [hidden] { display: none !important; }
 
 /* ---------- 取車／還車（第三階段 3-2） ---------- */

@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.18';
+  var APP_VERSION = '3.3.19';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -192,6 +192,88 @@
     toast(err && err.message ? err.message : String(err), true);
   }
 
+  /* ---------- 3.3.19：先顯示上次資料（存在本機，新資料到了再換掉） ---------- */
+
+  var CACHE_KEY = 'cbp_cache';
+  var CACHE_MAX_MS = 24 * 3600 * 1000; // 超過 24 小時不顯示
+
+  /** 讀取上次資料 { at, key, data }；不是同一位志工、太舊或格式壞掉回傳 null */
+  function readCache(name) {
+    try {
+      var box = JSON.parse(storageGet(CACHE_KEY) || 'null');
+      if (!box || !state.user || box.code !== state.user.code) return null;
+      var hit = box[name];
+      return hit && Date.now() - hit.at < CACHE_MAX_MS ? hit : null;
+    } catch (e) { return null; }
+  }
+
+  /** 存下這次讀到的資料（附志工代碼與時間）；聯絡電話請呼叫端先拿掉 */
+  function writeCache(name, data, key) {
+    if (!state.user) return;
+    try {
+      var box = JSON.parse(storageGet(CACHE_KEY) || 'null');
+      if (!box || box.code !== state.user.code) box = { code: state.user.code };
+      box[name] = { at: Date.now(), key: key || '', data: data };
+      storageSet(CACHE_KEY, JSON.stringify(box));
+    } catch (e) { /* 存不進去就算了，只是下次要等 */ }
+  }
+
+  /** 清單是空的且有上次資料：先畫出來，並記下資料時間（畫完仍是空的就不標示） */
+  function showCached(sel, hit, draw) {
+    var el = $(sel);
+    if (!hit || el.innerHTML.trim()) return;
+    try { draw(hit.data); } catch (e) { el.innerHTML = ''; storageSet(CACHE_KEY, null); return; }
+    if (el.innerHTML.trim()) el.setAttribute('data-stale', hit.at);
+  }
+
+  /** 清單上方的提示列（text 空字串＝移除） */
+  function setStaleNote(el, text, loading) {
+    var note = el.previousElementSibling;
+    if (!note || !note.classList.contains('stale-note')) note = null;
+    if (!text) { if (note) note.remove(); return; }
+    if (!note) {
+      note = document.createElement('div');
+      el.parentNode.insertBefore(note, el);
+    }
+    note.className = 'empty-hint stale-note' + (loading ? ' is-loading' : '');
+    note.textContent = text;
+  }
+
+  /** 上次資料的時間：今天只顯示時間，其他日期加月日 */
+  function staleTime(el) {
+    var d = new Date(Number(el.getAttribute('data-stale')));
+    return (fmtDay.format(d) === fmtDay.format(new Date()) ? '' : fmtMD.format(d) + ' ') + fmtTime.format(d);
+  }
+
+  /** 開始讀取：畫面上是上次資料 → 停用按鈕並標「更新中」；否則空清單顯示「載入中…」 */
+  function markUpdating(selectors) {
+    selectors.forEach(function (sel) {
+      var el = $(sel);
+      if (!el.getAttribute('data-stale')) { showListLoading([sel]); return; }
+      // 上次資料上的按鈕（取車、還車、取消、接單…）要等新資料到才能按
+      el.querySelectorAll('[data-act], [data-req-act]').forEach(function (b) { b.disabled = true; });
+      setStaleNote(el, '更新中…（目前顯示 ' + staleTime(el) + ' 的資料）', true);
+    });
+  }
+
+  /** 讀取失敗：保留上次資料並註明；沒有上次資料 → 顯示載入失敗 */
+  function markFailed(selectors) {
+    selectors.forEach(function (sel) {
+      var el = $(sel);
+      if (el.getAttribute('data-stale')) setStaleNote(el, '更新失敗，目前是 ' + staleTime(el) + ' 的資料，請按「重新整理」');
+      else showListFailed([sel]);
+    });
+  }
+
+  /** 新資料到了（或清除畫面）：拿掉提示與標記 */
+  function markFresh(selectors) {
+    selectors.forEach(function (sel) {
+      var el = $(sel);
+      el.removeAttribute('data-stale');
+      setStaleNote(el, '');
+    });
+  }
+
   /** 清單還沒有資料時先放「載入中…」（否則空清單會顯示「目前沒有資料」）；已有內容不覆蓋 */
   function showListLoading(selectors) {
     selectors.forEach(function (sel) {
@@ -263,6 +345,7 @@
     state.user = user;
     storageSet(TOKEN_KEY, token);
     storageSet(USER_KEY, user ? JSON.stringify(user) : null);
+    if (!token) storageSet(CACHE_KEY, null); // 登出／登入失效：上次資料一起清（共用手機）
   }
 
   function logout(expired) {
@@ -290,6 +373,7 @@
     var my = $('#myList');
     my._bookings = [];
     my.innerHTML = '';
+    markFresh(['#myList', '#reqOpen', '#reqMine', '#calBody']); // 3.3.19：拿掉「上次資料」提示
 
     $('#view-admin')._bookings = [];
     state.reqList = [];
@@ -876,23 +960,39 @@
     var key = state.calMode + ':' + r.from + ':' + r.days;
     state.calKey = key;
     renderCalendarToolbar(r);
-    showListLoading(['#calBody']);
-    var tk = state.token;
-    api('calendar', { from: new Date(r.from).toISOString(), days: r.days })
-      .then(function (data) {
-        if (!isSameSession(tk) || key !== state.calKey) return; // 已切換範圍、模式或登出
+    // 3.3.19：同一個範圍有上次資料就先畫出來
+    var hit = readCache('calendar');
+    if (hit && hit.key === key) {
+      showCached('#calBody', hit, function (data) {
         state.calData = data;
         state.calShown = r;
         renderCalendarVehicles(data.vehicles);
         renderCalendar();
+      });
+      if ($('#calBody').getAttribute('data-stale')) state.calStaleKey = key;
+    }
+    markUpdating(['#calBody']);
+    var tk = state.token;
+    api('calendar', { from: new Date(r.from).toISOString(), days: r.days })
+      .then(function (data) {
+        if (!isSameSession(tk) || key !== state.calKey) return; // 已切換範圍、模式或登出
+        markFresh(['#calBody']);
+        state.calData = data;
+        state.calShown = r;
+        renderCalendarVehicles(data.vehicles);
+        renderCalendar();
+        // 只存預設畫面（7 天、從今天起），下次打開用得到
+        if (state.calMode === 'week' && r.from === todayStartMs()) writeCache('calendar', data, key);
       })
       .catch(function (err) {
         handleError(err);
+        if (key !== state.calKey) return;
+        // 畫面上就是這個範圍的上次資料：保留並註明
+        if ($('#calBody').getAttribute('data-stale') && state.calStaleKey === key) { markFailed(['#calBody']); return; }
         // 查詢失敗：不要留著上一個範圍的內容（避免誤以為已切換），直接顯示原因
-        if (key === state.calKey) {
-          state.calShown = null;
-          $('#calBody').innerHTML = '<div class="empty-hint">' + esc(err && err.message ? err.message : '載入失敗') + '，請按「重新整理」再試一次</div>';
-        }
+        markFresh(['#calBody']);
+        state.calShown = null;
+        $('#calBody').innerHTML = '<div class="empty-hint">' + esc(err && err.message ? err.message : '載入失敗') + '，請按「重新整理」再試一次</div>';
       });
   }
 
@@ -1044,6 +1144,7 @@
       if (mode === state.calMode) return;
       state.calMode = mode;
       state.calShown = null;
+      markFresh(['#calBody']);
       $('#calBody').innerHTML = '<div class="empty-hint is-loading">載入中…</div>'; // 先清掉另一種模式的畫面
       if (mode === 'month') {
         // 進月曆時顯示 7 天模式目前所在的月份
@@ -1146,17 +1247,23 @@
     return a.join('');
   }
 
+  function renderMine(list) {
+    $('#myList').innerHTML = list.map(function (b) { return bookingCard(b, myActions(b), false); }).join('');
+  }
+
   function loadMine() {
     var tk = state.token;
-    showListLoading(['#myList']);
+    showCached('#myList', readCache('mine'), renderMine);
+    markUpdating(['#myList']);
     api('myBookings').then(function (list) {
       if (!isSameSession(tk)) return;
-      var box = $('#myList');
-      box._bookings = list;
-      box.innerHTML = list.map(function (b) { return bookingCard(b, myActions(b), false); }).join('');
+      markFresh(['#myList']);
+      $('#myList')._bookings = list;
+      renderMine(list);
+      writeCache('mine', list);
       handleExtendLink(list, loadMine);
     }).catch(function (err) {
-      showListFailed(['#myList']);
+      markFailed(['#myList']);
       handleError(err);
     });
   }
@@ -1819,18 +1926,42 @@
   function loadRequests() {
     var tk = state.token;
     var params = state.deepLink && state.deepLink.rid ? { requestId: state.deepLink.rid } : {};
-    showListLoading(['#reqOpen']);
+    var hit = readCache('requests');
+    showCached('#reqOpen', hit, function (d) { renderOpenRequests(d.open); });
+    showCached('#reqMine', hit, function (d) { renderMyRequests(d.mine); });
     // 一般成員的「我的預約」只有用車需求，資料回來前要先把區塊打開，否則整頁空白
-    if (!canBook()) { $('#reqMineBox').hidden = false; showListLoading(['#reqMine']); }
+    var waiting = ['#reqOpen'];
+    if (!canBook()) $('#reqMineBox').hidden = false;
+    if (!canBook() || $('#reqMine').getAttribute('data-stale')) waiting.push('#reqMine');
+    markUpdating(waiting);
     return api('requests', params).then(function (data) {
       if (!isSameSession(tk)) return;
+      markFresh(['#reqOpen', '#reqMine']);
       renderRequests(data);
+      // 聯絡電話不存在手機上
+      var noContact = function (r) { return Object.assign({}, r, { contact: '' }); };
+      writeCache('requests', { open: (data.open || []).map(noContact), mine: (data.mine || []).map(noContact) });
       handleRequestDeepLink(data);
     }).catch(function (err) {
       state.deepLink = null;
-      showListFailed(['#reqOpen', '#reqMine']);
+      markFailed(waiting);
       handleError(err);
     });
+  }
+
+  function renderOpenRequests(list) {
+    $('#reqOpen').innerHTML = (list || []).map(function (r) {
+      return requestCard(r, '<button class="btn ok small" data-req-act="accept">同意接單</button>' +
+        (r.declinedByMe ? '' : '<button class="btn small" data-req-act="decline">婉拒</button>'), true);
+    }).join('');
+  }
+
+  /** 我提出的需求：一般成員一定顯示；駕駛沒有提出過就整段隱藏 */
+  function renderMyRequests(list) {
+    $('#reqMineBox').hidden = canBook() && !(list || []).length;
+    $('#reqMine').innerHTML = (list || []).map(function (r) {
+      return requestCard(r, canCancelRequest(r) ? '<button class="btn danger small" data-req-act="cancel">取消需求</button>' : '', false);
+    }).join('');
   }
 
   function renderRequests(data) {
@@ -1838,16 +1969,8 @@
 
     // 駕駛的「用車需求」分頁：等待接單＋LINE 通知開關
     $('#reqNotify').checked = !!data.notifyOn;
-    $('#reqOpen').innerHTML = (data.open || []).map(function (r) {
-      return requestCard(r, '<button class="btn ok small" data-req-act="accept">同意接單</button>' +
-        (r.declinedByMe ? '' : '<button class="btn small" data-req-act="decline">婉拒</button>'), true);
-    }).join('');
-
-    // 我提出的需求：一般成員一定顯示；駕駛沒有提出過就整段隱藏
-    $('#reqMineBox').hidden = canBook() && !(data.mine || []).length;
-    $('#reqMine').innerHTML = (data.mine || []).map(function (r) {
-      return requestCard(r, canCancelRequest(r) ? '<button class="btn danger small" data-req-act="cancel">取消需求</button>' : '', false);
-    }).join('');
+    renderOpenRequests(data.open);
+    renderMyRequests(data.mine);
 
     $('#reqAdminBox').hidden = !(state.user && state.user.isAdmin);
     $('#reqAll').innerHTML = (data.all || []).map(function (r) {
