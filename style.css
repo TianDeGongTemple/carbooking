@@ -121,6 +121,9 @@ input, select, textarea {
 }
 textarea { min-height: 72px; resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); outline-offset: -1px; }
+/* 3.3.20：iPhone 的日期時間欄有自己的固定寬度，會超出卡片 → 改成跟著外層寬度 */
+input[type="datetime-local"] { -webkit-appearance: none; appearance: none; min-width: 0; max-width: 100%; }
+.grid2 > * { min-width: 0; } /* 格線欄位預設不會縮到比內容小 */
 .grid2 { display: grid; grid-template-columns: 1fr; gap: 0 12px; }
 @media (min-width: 560px) { .grid2 { grid-template-columns: 1fr 1fr; } }
 .hint { font-size: 13px; color: var(--muted); margin: 4px 0 12px; }
@@ -256,6 +259,7 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--primary); o
 h3.first { margin-top: 4px; }
 .list[data-empty]:empty::after { content: attr(data-empty); }
 label.check.req-notify { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+label.check.req-notify:has(input:disabled) { opacity: .5; } /* 3.3.20：通知設定還沒讀到 */
 .req-form summary {
   cursor: pointer; font-weight: 700; font-size: 16px; color: var(--primary);
   list-style: none; display: flex; align-items: center; justify-content: space-between;

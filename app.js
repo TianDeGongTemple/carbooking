@@ -14,7 +14,7 @@
 
   // 前端版本號：顯示在頁尾，志工回報問題時可對照是否載到新版
   // 每次改版時與 index.html 的 ?v= 一起更新（格式：階段.子項.?v 號）
-  var APP_VERSION = '3.3.19';
+  var APP_VERSION = '3.3.20';
   var DEFAULT_CONTACT = '如有問題請找 SE'; // 後端未提供「聯絡窗口」時的預設文字
 
   var state = {
@@ -377,6 +377,8 @@
 
     $('#view-admin')._bookings = [];
     state.reqList = [];
+    $('#reqNotify').checked = false; // 3.3.20：下一位使用者讀到自己的設定前不能勾
+    $('#reqNotify').disabled = true;
     ['#adminInUse', '#adminRecent', '#adminVehicles', '#calBody', '#reqOpen', '#reqMine', '#reqAll'].forEach(function (sel) {
       $(sel).innerHTML = '';
     });
@@ -1969,6 +1971,7 @@
 
     // 駕駛的「用車需求」分頁：等待接單＋LINE 通知開關
     $('#reqNotify').checked = !!data.notifyOn;
+    $('#reqNotify').disabled = false; // 3.3.20：讀到目前設定後才能勾
     renderOpenRequests(data.open);
     renderMyRequests(data.mine);
 
